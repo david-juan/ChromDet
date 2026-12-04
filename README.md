@@ -4,7 +4,8 @@ This repository contains a modified version of S3det (Rausell et al. PNAS 2010) 
 
 ## Installation
 
-ChromDet has been tested on UNIX/Linux and MacOS systems.
+The current version has been tested on macOS and on Debian 12 Linux (arm64 and
+emulated x86-64); see step 3 below.
 
 ### Directories
 
@@ -21,7 +22,24 @@ ChromDet has been tested on UNIX/Linux and MacOS systems.
 
 #### 3) Install S3det
 -  cd ChromDet/S3Det_modified/
--  make
+-  make (or make -j8 to compile in parallel)
+-  make check (optional: runs the regression tests; needs Python 3, Perl, bedtools and R)
+-  make check-asan (optional: runs the same tests against an AddressSanitizer build of the engine;
+   needs a compiler that supports `-fsanitize=address`)
+
+The build needs only a C/C++ compiler, make, tar and bzip2. It compiles the bundled
+Newmat, Cluster and Boost.Regex sources directly, takes about half a minute with
+`make -j8`, and can be rerun. `make clean` removes build products; `make distclean`
+also removes the dependency sources extracted from the bundled archives. The build
+and test suite pass on macOS (Apple clang 21, arm64) and have been tested on Debian
+12 (GCC 12.2) on arm64 and on emulated x86-64; other Linux systems are untested.
+
+S3det writes temporary files to `$TMPDIR`, or to `tmp_directory` in
+`S3Det_modified/conf.h` when `TMPDIR` is unset. It calls R as `R` from `PATH` unless
+`order` in `conf.h` gives another command. S3det finds `conf.h` and
+`S3det_Wilcoxon_test.R` in the directory of its executable, following symbolic
+links, so it can run from any working directory and from a read-only installation;
+the three files must stay together.
 
 ## Running S3det
 
@@ -47,6 +65,7 @@ ChromDet has been tested on UNIX/Linux and MacOS systems.
 - Filtered regions with patterns of collapsed chromatin states. A tsv containing the genomic coordinates of every region of the genome with a pattern of collapsed chromatin states along different samples considered informative.
 - Fasta file of the filtered regions with patterns of collapsed chromatin states. A fasta file, where regions with patterns of collapsed chromatin states along different samples are represented as gap-free aligned sequences of chromatin states for every sample.
 - S3det raw resuls. File with the raw output for S3det
+- Indicator-matrix dump. A debug file (`<raw output>.disjunctive.txt`) beside the raw S3det output; ChromDet does not read it
 
 
 ### External software requirements
@@ -75,3 +94,60 @@ ChromDet has been tested on UNIX/Linux and MacOS systems.
 
 Automatic identification of informative regions with epigenomic changes associated to hematopoiesis 
 Enrique Carrillo de Santa Pau, David Juan, Vera Pancaldi, Felipe Were, Jose Ignacio Martin-Subero, Daniel Rico, Alfonso Valencia bioRxiv 082917; doi: https://doi.org/10.1101/082917
+
+## Correctness checks
+
+Run the focused regression suite from the repository root:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+To include the complete synthetic nine-sample pipeline test, point to a directory
+containing the built engine, its `conf.h`, and `S3det_Wilcoxon_test.R`:
+
+```sh
+CHROMDET_ENGINE="$PWD/S3Det_modified" python3 -m unittest discover -s tests -v
+```
+
+The tests require Perl, bedtools, R/Rscript, and a C++ compiler. Tests needing an
+unavailable external tool are explicitly skipped. Fixtures and compiled test
+programs are created in temporary directories; the example data are not changed.
+
+The corrected preprocessing preserves BED half-open endpoints, keeps the last
+informative region, merges only adjacent intervals, and honors `-h F`. Failed
+external commands now stop the analysis with a nonzero exit status. The Wilcoxon
+step retains all samples and isolates its temporary files between concurrent runs.
+Each engine run writes its debug dump of the indicator matrix beside its own output,
+so concurrent engine runs with distinct output paths do not write to a shared file.
+Concurrent complete analyses remain unverified.
+R is resolved from `PATH` by default; `S3Det_modified/conf.h` can specify an absolute
+R executable path.
+
+CDR tables now contain `#Chr`, `Start`, `End`, `ClustersSplit`, followed by one
+column per sample containing its collapsed chromatin state. This corrects the
+previous header/data mismatch; downstream readers of the old malformed layout
+must be updated.
+
+`S3det_interface.pl` checks the S3det report before writing results. It writes the
+chromatin-space and CDR tables to temporary files and renames them into place only
+when both are complete. A run stops with a nonzero exit status, and publishes no
+new chromatin-space or CDR table, when S3det fails or finishes incompletely,
+removes samples as outliers, cannot choose the number of axes automatically, or
+reports invalid values or CDR rows. Messages name the samples or axes involved.
+
+Tables left by an earlier run under the same names are then renamed with a
+`.stale` suffix (`.stale.2`, and so on), never deleted, so they cannot be mistaken
+for results of the failed run. `run_S3det_analysis.pl` does the same when
+preprocessing fails. The raw S3det output (`.s3`) and the preprocessing files are
+still written directly and can come from a failed run.
+
+Chromatin-space headers give each axis's own share of the retained inertia, for
+example `PC2 (8.6%)`. Tables produced before this correction show running totals
+over axes 1 to *k* instead.
+
+A fixed number of axes can be supplied with `-f "-x N"` (`run_S3det_analysis.pl`)
+or `-c "-x N"` (`S3det_interface.pl`); choosing it is an analytical decision.
+
+See [validation notes](docs/correctness-validation.md) for the checked cases,
+build procedure, and remaining limitations.

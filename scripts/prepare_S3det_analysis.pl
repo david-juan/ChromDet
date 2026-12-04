@@ -5,6 +5,7 @@
 use Getopt::Long;
 use Pod::Usage;
 use strict;
+use File::Temp qw(tempdir);
 
 =head1 NAME
 
@@ -91,6 +92,8 @@ GetOptions (
 
 pod2usage( -verbose => 2 ) if $opt_help || !$bed_dir;
 $autosomal=uc($autosomal);
+die "-h must be T or F\n" unless $autosomal eq 'T' || $autosomal eq 'F';
+my $work_dir = tempdir('chromdet-preprocess-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 if($min_states>0)
 {
 	$min_states--;
@@ -138,18 +141,30 @@ while(my $bed_file=readdir(BED_DIR))
 			if($verbose){print STDERR "\tProcessing file $cnt: $bed_file\n";}
 			if(exists($working_mnemo_bed_files{$bed_file})){push @sample_names, $working_mnemo_bed_files{$bed_file};}
 			else{push @sample_names, $bed_file;}
-			if(!$command)
-			{
-				$command="$bedtools_path makewindows -b $bed_dir/$bed_file -w 200 -i src > $bed_dir/tmp$random_pre\_$cnt";
-			}else
-			{
-				$command="$bedtools_path intersect -a $bed_dir/tmp$random_pre\_$pre_cnt -b $bed_dir/$bed_file -wao |cut -f1-4,8 | perl -ne \'s\/\\t(\\w\+\\n\)\/\|\$1\/;print;\'  > $bed_dir/tmp$random_pre\_$cnt;rm $bed_dir/tmp$random_pre\_$pre_cnt";
-			}
-			system "$command";
+            my @tool = $cnt == 1
+                ? ($bedtools_path, 'makewindows', '-b', "$bed_dir/$bed_file", '-w', 200, '-i', 'src')
+                : ($bedtools_path, 'intersect', '-a', "$work_dir/$pre_cnt", '-b', "$bed_dir/$bed_file", '-wao');
+            open my $child, '-|', @tool or die "Cannot execute bedtools: $!\n";
+            open my $merged, '>', "$work_dir/$cnt" or die "Cannot write temporary regions: $!\n";
+            while (my $record = <$child>) {
+                if ($cnt == 1) {
+                    print {$merged} $record;
+                } else {
+                    chomp $record;
+                    my @fields = split /\t/, $record;
+                    die "Unexpected bedtools intersect output\n" unless @fields >= 9;
+                    print {$merged} join("\t", @fields[0..2], "$fields[3]|$fields[7]"), "\n";
+                }
+            }
+            close $merged or die "Cannot finish temporary regions: $!\n";
+            close $child or die "bedtools failed (status $?)\n";
+            unlink "$work_dir/$pre_cnt" if $pre_cnt;
+
 		}
 	}
 }
 closedir BED_DIR;
+die "No nonempty BED files selected\n" unless $cnt;
 
 if($collapses_file)
 {
@@ -177,10 +192,15 @@ if($collapses_file)
 
 
 $"="|";
-$header="\"#Chr\tStart\tEnd\t@sample_names\t@sample_names\"";
-push @prev_ok_regions,"#Chr\tStart\tEnd\t@sample_names\t@sample_names\n";
-system "echo $header > $bed_dir/$out_pre\_collapsed.tab;cat $bed_dir/tmp$random_pre\_$cnt >> $bed_dir/$out_pre\_collapsed.tab";
-system "rm $bed_dir/tmp$random_pre\_$cnt";
+$header="#Chr\tStart\tEnd\t@sample_names\t@sample_names\n";
+push @prev_ok_regions, $header;
+open my $raw_out, '>', "$bed_dir/${out_pre}_collapsed.tab" or die "Cannot write regions: $!\n";
+print {$raw_out} $header;
+open my $raw_in, '<', "$work_dir/$cnt" or die "Cannot read temporary regions: $!\n";
+while (my $record = <$raw_in>) { print {$raw_out} $record; }
+close $raw_in;
+close $raw_out or die "Cannot finish regions: $!\n";
+unlink "$work_dir/$cnt";
 
 if($verbose){print STDERR "PREPARING - Step 2: Filtering uninformative regions\n";}
 
@@ -190,8 +210,9 @@ open COLLAPSED_FILE, "$bed_dir/$out_pre\_collapsed.tab" or die "I couldn't open 
 while(<COLLAPSED_FILE>)
 {
 	chomp;
+	next if /^#/;
 	@tr=split /\t/;
-	if($autosomal == 'T' && !/^\#/ && $tr[0] !~ /chr\d\d*$/){next;}
+	if($autosomal eq 'T' && !/^\#/ && $tr[0] !~ /chr\d\d*$/){next;}
 	if($collapses_file)
 	{
 		if(!/^\#/ && !exists($pattern_collapse{$tr[3]}))
@@ -212,9 +233,9 @@ while(<COLLAPSED_FILE>)
 			$tr[3]=$pattern_collapse{$tr[3]};
 		}
 	}
-	if($prev_chr eq $tr[0] && $prev_pattern eq $tr[$#tr])
+	if($prev_ok && $prev_chr eq $tr[0] && $prev_end == $tr[1] && $prev_pattern eq $tr[3])
 	{
-		if($prev_ok){$prev_end=$tr[1];}
+		if($prev_ok){$prev_end=$tr[2];}
 		else{next;}
 	}else
 	{
@@ -278,6 +299,9 @@ while(<COLLAPSED_FILE>)
 	}
 }
 close COLLAPSED_FILE;
+if ($prev_ok) {
+    push @prev_ok_regions, "$prev_chr\t$prev_start\t$prev_end\t$prev_pattern\t$prev_pattern_num";
+}
 
 @states=sort keys(%all_states);
 for($i=0;$i<@states;$i++)

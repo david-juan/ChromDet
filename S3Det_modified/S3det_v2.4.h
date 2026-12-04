@@ -1,4 +1,10 @@
 //General
+#include <unistd.h>
+#include <sstream>
+#include <limits>
+#include <cerrno>
+#include <cstring>
+#include <sys/wait.h>
 #include "./boost_1_64_0/boost/regex.hpp" //Necessary for the BOOST_REGEX LIBRARY - C Library dealing with Regular Expressions
 extern "C"{
 #include "./cluster-1.49/src/cluster.h"
@@ -547,7 +553,8 @@ void disjunctive_coding(
 	vector<double> & sum_of_elements_by_row_vector,
 	double & total_sum,
 	vector<int> & Conserved_positions,
-	int conservation_threshold
+	int conservation_threshold,
+	const string & dump_path	// per-run debug dump of the indicator matrix
 )
 
 {
@@ -569,8 +576,11 @@ void disjunctive_coding(
 	}
 
 	//Constructing the disjunctive matrix A
-	Matrix A_aux(number_of_sequences,1);
-	A_aux=0;
+	// Rows holding a 1 in each kept indicator column, flattened; A_aux is allocated once at the end.
+	// Appending columns one at a time (A_aux=A_aux|C) copied the whole matrix for every column,
+	// a cost quadratic in the alignment length.
+	vector<int> column_rows;
+	vector<size_t> column_start;
 	total_sum=0;	
 	int position_aminoacid_vector_MARKER=-1;
 	int columns_asigned =0;
@@ -583,14 +593,13 @@ void disjunctive_coding(
 //		for (int k=0; k<11; k++){			
                 for (int k=0; k<40; k++){
 			position_aminoacid_vector_MARKER += 1;
-			Matrix C(number_of_sequences,1);//new column to add to A if has at least one non-null element
-			C=0;
+			size_t first_row = column_rows.size();	// the column's rows are appended from here
 			int number_of_ones=0;
 			
 			for (int i=0;i<(number_of_sequences);i++ ){	
 			
 				if (letter_matrix[i][j]== aminoacid[k]){ //codifying for each aminoacid type k
-					C[i][0]=1;
+					column_rows.push_back(i);
 					sum_of_elements_by_row_vector_aux[i]+=1;
 					number_of_ones +=1;
 					
@@ -598,12 +607,7 @@ void disjunctive_coding(
 			}
 			if (number_of_ones!=0){
 				columns_asigned +=1;
-				if (columns_asigned > 1){
-					 //because the first time you need to overwrite the first default null column (honestly this statement is a shoddy piece of work)
-					A_aux=A_aux|C;
-				} else {	
-					A_aux << C;
-				}
+				column_start.push_back(first_row);
 				//constructing the vector with aminoacid positions which has at least one non-null element
 				cleaned_position_aminoacid_vector.push_back(position_aminoacid_vector.at(position_aminoacid_vector_MARKER));
 				sum_of_elements_by_column_vector.push_back(number_of_ones);
@@ -622,15 +626,21 @@ void disjunctive_coding(
 	delete [] letter_matrix;
 	
 // 	NOTICE:
+	// Same matrix as before: kept columns in alignment order; one null column if none was kept.
+	Matrix A_aux(number_of_sequences, columns_asigned > 0 ? columns_asigned : 1);
+	A_aux=0;
+	column_start.push_back(column_rows.size());
+	for (int c=0; c<columns_asigned; c++){
+		for (size_t r=column_start[c]; r<column_start[c+1]; r++){A_aux[column_rows[r]][c]=1;}
+	}
 	position_aminoacid_vector=cleaned_position_aminoacid_vector;
 	A=A_aux;
-	ofstream fs2("disjunctive.txt"); //Create output file with the chosen name
+	// Written next to this run's output: a fixed name in the working directory was shared by
+	// concurrent runs and failed in read-only installations. Nothing in ChromDet reads it.
+	ofstream fs2(dump_path.c_str());
 	if (fs2.fail()){
-        string out_file_string="disjunctive.txt";
-        cout << "\t" << "\tError opening file " <<  out_file_string << endl << "\t\tFile not found or couldn't be opened" << endl;
-        cout << "\t" << "\tExecution aborted" << endl;
-        fs2.close();
-}
+		cout << "\t" << "\tWarning: could not write " << dump_path << "; the indicator-matrix dump is skipped" << endl;
+	}
 	for (int j=0;j<A.Ncols(); j++){
 
 		fs2 << "\t" << cleaned_position_aminoacid_vector[j];
@@ -938,72 +948,119 @@ void loading_supervised_function_coding(
 
 //**************************************************************************************************************************************
 
-double* Wilcoxon_pvalues;
+// Quote a literal path for the POSIX shell used to redirect R's input/output.
+static string wilcoxon_shell_quote(const string &value) {
+    string result = "'";
+    for (size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '\'') result += "'\\''";
+        else result += value[i];
+    }
+    return result + "'";
+}
+
+// Each invocation owns its files, including on early return after an R failure.
+struct Wilcoxon_workspace {
+    string directory;
+    ~Wilcoxon_workspace() {
+        if (directory.empty()) return;
+        remove((directory + "/tmp_Wilcoxon_test_input.txt").c_str());
+        remove((directory + "/tmp_Wilcoxon_test_output.txt").c_str());
+        remove((directory + "/R_stdout").c_str());
+        rmdir(directory.c_str());
+    }
+};
+
 void Wilcoxon_test(
-	string order,
-	Matrix Row_Coordinates_principal_indirect,
-	string tmp_directory,
-	string exec_directory,
-	double* & Wilcoxon_pvalues,
-	int Maximum_number_of_axes,
-	int & error_couldnt_open
+    string order,
+    Matrix Row_Coordinates_principal_indirect,
+    string tmp_directory,
+    string exec_directory,
+    double* & Wilcoxon_pvalues,
+    int Maximum_number_of_axes,
+    int & error_couldnt_open,
+    string *failure = NULL      // receives the failing step when error_couldnt_open is set
 )
 {
-	Wilcoxon_pvalues=new double [Maximum_number_of_axes-1];
-	string tmp_infile_string=tmp_directory;tmp_infile_string+="tmp_Wilcoxon_test_input.txt";
-	const char* tmp_infile_const_char=tmp_infile_string.c_str();
-	ofstream tmp1(tmp_infile_const_char);
-	
-	double squared_dist[Row_Coordinates_principal_indirect.Nrows()][Maximum_number_of_axes];
-	int nc=Row_Coordinates_principal_indirect.Ncols()-1;
-	for (int i=0;i<Row_Coordinates_principal_indirect.Nrows();i++){
-		squared_dist[i][0]=pow(Row_Coordinates_principal_indirect[i][nc],2);
-		tmp1 << setprecision(10) << squared_dist[i][0] ;
-		for(int j=1;j<Maximum_number_of_axes;j++){
-			squared_dist[i][j]=squared_dist[i][j-1]+pow(Row_Coordinates_principal_indirect[i][nc-j],2);
-			tmp1 << "\t" << setprecision(10) << squared_dist[i][j];
-		}
-		tmp1 << endl;
-	}
-	tmp1.close();
-	
-	//i.e.:  system("/usr/local/lib64/R/bin/R --no-save </home/arausell/MCdet/Professional/C_trials_Wilcoxon_test.R");
-	order+=" --no-save <";order+=exec_directory;order+="S3det_Wilcoxon_test.R >";
-	order+=tmp_directory;order+="R_stdout ";
-	order+=tmp_directory;
-	const char* order_to_system=order.c_str();
-	system(order_to_system);
+    string ignored;
+    string &why = failure ? *failure : ignored;
+    error_couldnt_open = 1;
+    Wilcoxon_pvalues = NULL;
+    if (Maximum_number_of_axes < 2 ||
+        Maximum_number_of_axes > Row_Coordinates_principal_indirect.Ncols() ||
+        Row_Coordinates_principal_indirect.Nrows() < 2) {
+        why = "the test needs at least two axes and two sequences";
+        return;
+    }
 
-	string tmp_outfile_string=tmp_directory;tmp_outfile_string+="tmp_Wilcoxon_test_output.txt";
-	const char* tmp_outfile_const_char=tmp_outfile_string.c_str();
-	
-	ifstream tmp2(tmp_outfile_const_char);
-	if(tmp2.fail()){error_couldnt_open=1;return;}else{error_couldnt_open=0;}
-	string line;
-	getline(tmp2,line,'\n');
-	int index=-1;
-	while (getline(tmp2,line,'\n')){	
-		index++;
-		vector<string> tokens;
-		Tokenize(line,tokens,"\t");
-		const char* caracter=tokens[1].c_str();
-		double numero=atof(caracter);
-		Wilcoxon_pvalues[index] = numero;
-	}
-	tmp2.close();
-	
-	order="rm ";order+=tmp_directory;order+="tmp_Wilcoxon_test_input.txt";
-	order_to_system=order.c_str();
-	system(order_to_system);
-	
-	order="rm ";order+=tmp_directory;order+="tmp_Wilcoxon_test_output.txt";
-	order_to_system=order.c_str();
-	system(order_to_system);
+    string pattern = tmp_directory + "/chromdet-wilcoxon-XXXXXX";
+    vector<char> buffer(pattern.begin(), pattern.end());
+    buffer.push_back('\0');
+    char *created = mkdtemp(&buffer[0]);
+    if (created == NULL) {
+        why = "cannot create a temporary directory in " + tmp_directory + " (" + strerror(errno) +
+              "); set TMPDIR, or tmp_directory in conf.h, to a writable directory";
+        return;
+    }
+    Wilcoxon_workspace workspace;
+    workspace.directory = created;
+    string input = workspace.directory + "/tmp_Wilcoxon_test_input.txt";
+    ofstream tmp1(input.c_str());
+    if (!tmp1) {
+        why = "cannot write " + input + " (" + strerror(errno) + ")";
+        return;
+    }
+    int nc = Row_Coordinates_principal_indirect.Ncols() - 1;
+    for (int i = 0; i < Row_Coordinates_principal_indirect.Nrows(); ++i) {
+        double squared_dist = 0;
+        for (int j = 0; j < Maximum_number_of_axes; ++j) {
+            squared_dist += pow(Row_Coordinates_principal_indirect[i][nc-j], 2);
+            if (j) tmp1 << "\t";
+            tmp1 << setprecision(10) << squared_dist;
+        }
+        tmp1 << "\n";
+    }
+    tmp1.close();
+    if (!tmp1) {
+        why = "cannot finish writing " + input;
+        return;
+    }
 
-	order="rm ";order+=tmp_directory;order+="R_stdout";
-	order_to_system=order.c_str();
-	system(order_to_system);
+    string script = exec_directory + "/S3det_Wilcoxon_test.R";
+    string command = wilcoxon_shell_quote(order) + " --vanilla --slave --args " +
+        wilcoxon_shell_quote(workspace.directory) + " < " + wilcoxon_shell_quote(script) +
+        " > " + wilcoxon_shell_quote(workspace.directory + "/R_stdout") + " 2>&1";
+    int status = system(command.c_str());
+    if (status != 0) {
+        // Forward R's diagnostics before the invocation's private files are removed.
+        ifstream diagnostics((workspace.directory + "/R_stdout").c_str());
+        if (diagnostics.peek() != EOF) cerr << diagnostics.rdbuf();
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        ostringstream message;
+        if (code == 127) message << "R could not be started with the command '" << order << "'; set order in conf.h";
+        else message << "R exited with status " << code << " while running " << script << " (its output is shown above)";
+        why = message.str();
+        return;
+    }
 
+    ifstream tmp2((workspace.directory + "/tmp_Wilcoxon_test_output.txt").c_str());
+    why = "R did not produce the expected p-values";
+    if (!tmp2) return;
+    vector<double> values;
+    string line;
+    while (getline(tmp2, line)) {
+        istringstream row(line);
+        double value;
+        string extra;
+        if (!(row >> value) || (row >> extra) ||
+            !std::isfinite(value) || value < 0 || value > 1) return;
+        values.push_back(value);
+        if (values.size() > static_cast<size_t>(Maximum_number_of_axes - 1)) return;
+    }
+    if (!tmp2.eof() || values.size() != static_cast<size_t>(Maximum_number_of_axes - 1)) return;
+    Wilcoxon_pvalues = new double[values.size()];
+    for (size_t i = 0; i < values.size(); ++i) Wilcoxon_pvalues[i] = values[i];
+    error_couldnt_open = 0;
+    why.clear();
 }
 //**************************************************************************************************************************************
 void kmeans(

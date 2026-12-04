@@ -3284,7 +3284,7 @@ void dec_div ( int mantissa1, int exponent1, int mantissa2, int exponent2,
   int exponent3;
   int mantissa3;
 
-  error = false;
+  *error = false;
 //
 //  First special case, top fraction is 0.
 //
@@ -13820,7 +13820,7 @@ void index_next1 ( int n, int hi[], int a[], bool *more )
     {
       if ( hi[i] < 1 )
       {
-        more = false;
+        *more = false;
         cout << "\n";
         cout << "INDEX_NEXT1 - Fatal error!\n";
         cout << "  Entry " << i << " of HI is " << hi[i] << "\n";
@@ -13932,7 +13932,7 @@ void index_next2 ( int n, int lo[], int hi[], int a[], bool *more )
     {
       if ( hi[i] < lo[i] )
       {
-        more = false;
+        *more = false;
         cout << "\n";
         cout << "INDEX_NEXT2 - Fatal error!\n";
         cout << "  Entry " << i << " of HI is " << hi[i] << "\n";

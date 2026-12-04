@@ -38,6 +38,54 @@ using namespace RBD_LIBRARIES;
 #endif
 
 #include "S3det_v2.4.h"//Declaration & definition of structures and functions
+#include <climits>
+#include <cstdlib>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+// Directory of this executable, following symbolic links, so that conf.h and S3det_Wilcoxon_test.R
+// are found whatever the working directory.
+static string executable_directory(const char *argv0) {
+	char path[PATH_MAX];
+	string found;
+#ifdef __APPLE__
+	uint32_t size = sizeof(path);
+	if (_NSGetExecutablePath(path, &size) == 0) found = path;
+#else
+	ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
+	if (length > 0) { path[length] = '\0'; found = path; }
+#endif
+	if (found.empty() && argv0 != NULL && strchr(argv0, '/') != NULL) found = argv0;
+	if (found.empty()) return ".";
+	char resolved[PATH_MAX];
+	if (realpath(found.c_str(), resolved) != NULL) found = resolved;
+	size_t slash = found.rfind('/');
+	if (slash == string::npos) return ".";
+	return slash == 0 ? string("/") : found.substr(0, slash);
+}
+
+// An analysis that cannot proceed is reported on stdout and in the output file; the caller returns 1.
+static int abort_analysis(ofstream &fs, const string &message) {
+	cout << "\t\t" << message << endl << "\t\tExecution aborted" << endl;
+	fs << "ER: " << message << endl << "\tExecution aborted" << endl;
+	fs.close();
+	return 1;
+}
+
+// Percentage of variance per axis, largest first (Newmat stores the largest eigenvalue last).
+static string axis_variance_summary(DiagonalMatrix &D_percentage, int axes) {
+	ostringstream out;
+	int n = D_percentage.Ncols();
+	for (int i = 1; i <= axes && i <= n; ++i)
+		out << (i > 1 ? ", " : "") << "axis " << i << ": " << D_percentage(n + 1 - i, n + 1 - i) * 100 << " %";
+	return out.str();
+}
+
+// Choosing the number of axes is an analytical decision, so it is never made silently.
+static const string fixed_axes_hint =
+	"Choose the number of axes explicitly with option -x N (through ChromDet: -f \"-x N\" for "
+	"run_S3det_analysis.pl, -c \"-x N\" for S3det_interface.pl).";
 
 //_______________________________________________________________________________________________________________________
 //                                             STARTS MAIN
@@ -350,9 +398,10 @@ if (fs.fail()){
 	return 1;
 }
 //***********************************************************************************************************************
- string conf_file_string2="conf.h";
- char * conf_file = new char [200];
- strcpy (conf_file,conf_file_string2.c_str());
+ // conf.h is read from the executable's directory, not from the working directory.
+ string engine_directory=executable_directory(argv[0]);
+ string conf_file_string2=engine_directory+"/conf.h";
+ char * conf_file = strdup(conf_file_string2.c_str());
 
 
  string tmp_directory;
@@ -378,6 +427,11 @@ if(Conf_error_couldnt_open==1){
 	fs.close();
 	return 1;
 }
+// TMPDIR, as set by the user or a batch scheduler, takes precedence over the conf.h default.
+const char *environment_tmp = getenv("TMPDIR");
+if(environment_tmp != NULL && *environment_tmp){tmp_directory = environment_tmp;}
+// A relative exec_directory (the default "./") refers to the executable's directory.
+if(!exec_directory.empty() && exec_directory[0]!='/'){exec_directory=engine_directory+"/"+exec_directory;}
 if(error_loading_conf_file==1){
 	string conf_file_string=conf_file;
 	cout << "\t" << "\tError loading file " <<  conf_file_string << endl << "\t\tRequired arguments are not in a proper format" << endl;
@@ -511,7 +565,8 @@ disjunctive_coding(
 	sum_of_elements_by_row_vector,
 	total_sum,
 	Conserved_positions,
-	conservation_threshold
+	conservation_threshold,
+	string(out_file)+".disjunctive.txt"
 );
 cout << "\t" << "Disjunctive coding finished" << "\n";
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -545,6 +600,11 @@ eigen_descomposition(
 	Analysis
 );
 cout << "\t" << "Eigen decomposition finished" << "\n";
+// The requested axis budget cannot exceed the available sample coordinates.
+Maximum_number_of_axes = min(Maximum_number_of_axes, Row_Coordinates_principal_indirect.Ncols());
+if(Row_Coordinates_principal_indirect.Ncols()<1){
+	return abort_analysis(fs, "No informative axis remained after the eigendecomposition; the sequences cannot be ordinated.");
+}
 if(Verbose=="YES"){
 /*	fs << "Row_Coordinates_principal_indirect: " << endl << setw(8) << setprecision(10) << Row_Coordinates_principal_indirect << "\n" << "\n";
 	//fs << "Row_Coordinates_standard: " << endl << setw(8) << setprecision(10) << Row_Coordinates_standard << "\n" << "\n";
@@ -555,28 +615,24 @@ if(Verbose=="YES"){
 	fs << "Axes\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\t10th" << endl;
 	for (int i=0; i<Row_Coordinates_principal_indirect.Nrows();i++){
 		fs << "SeqCoord:" << "\t" << protein_name_vector.at(i) << "\t";
-		//for (int j=Row_Coordinates_principal_indirect.Ncols()-1;j>Row_Coordinates_principal_indirect.Ncols()-1-2; j--){
-		for (int j=Row_Coordinates_principal_indirect.Ncols()-1;j>Row_Coordinates_principal_indirect.Ncols()-1-9; j--){
-			fs << Row_Coordinates_principal_indirect[i][j] << "\t";
-		}
-		fs << Row_Coordinates_principal_indirect[i][Row_Coordinates_principal_indirect.Ncols()-1-9] << endl;
-		//fs << Row_Coordinates_principal_indirect[i][Row_Coordinates_principal_indirect.Ncols()-1-2] << endl;
+        int axes_to_print = min(10, Row_Coordinates_principal_indirect.Ncols());
+        for (int axis = 0; axis < axes_to_print; ++axis) {
+            if (axis) fs << "\t";
+            fs << Row_Coordinates_principal_indirect[i][Row_Coordinates_principal_indirect.Ncols()-1-axis];
+        }
+        fs << endl;
 	}
 	fs << endl;
 	fs << "Residue_Coordinates: " << endl;
 	fs << "Axes\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\t10th" << endl;
 	for (int i=0; i<Column_Coordinates.Nrows();i++){
 		fs << "ResCoord:" << "\t" << position_aminoacid_vector.at(i) << "\t";
-		for (int j=Column_Coordinates.Ncols()-1;j>Column_Coordinates.Ncols()-1-9 && j>0; j--){
-			fs << Column_Coordinates[i][j] << "\t";
-		}
-		if(Column_Coordinates.Ncols()>8)
-		{
-			fs << Column_Coordinates[i][Column_Coordinates.Ncols()-1-9] << endl;
-		}else
-		{
-			fs << Column_Coordinates[i][0] << endl;
-		}
+        int axes_to_print = min(10, Column_Coordinates.Ncols());
+        for (int axis = 0; axis < axes_to_print; ++axis) {
+            if (axis) fs << "\t";
+            fs << Column_Coordinates[i][Column_Coordinates.Ncols()-1-axis];
+        }
+        fs << endl;
 	}
 	fs << endl;
 }
@@ -779,9 +835,17 @@ if(Functional_study=='U'){
 		else
 		{
 			if(Number_axes_option=='I'){	// Selection of the number of axes by the Wilcoxon test
+				// The selection loop examines Maximum_number_of_axes-2 p-values, so it needs at least three axes.
+				if(Maximum_number_of_axes<3){
+					ostringstream message;
+					message << "Automatic axis selection needs at least 3 informative axes, but only " << Maximum_number_of_axes
+					        << " available (" << axis_variance_summary(D_percentage, Maximum_number_of_axes) << "). " << fixed_axes_hint;
+					return abort_analysis(fs, message.str());
+				}
 				Number_of_axes=0;
 				double* Wilcoxon_pvalues;
 				int Wilcox_error_couldnt_open;
+				string Wilcox_failure;
 				Wilcoxon_test(
 					order,
 					Row_Coordinates_principal_indirect,
@@ -789,25 +853,24 @@ if(Functional_study=='U'){
 					exec_directory,
 					Wilcoxon_pvalues,
 					Maximum_number_of_axes,
-					Wilcox_error_couldnt_open
+					Wilcox_error_couldnt_open,
+					&Wilcox_failure
 				);
 				if(Wilcox_error_couldnt_open==1){
-				  cout << "\t" << "\tError executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  fs << "\t" << "Error executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  cout << "\t" << "\tWARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  cout << "\t" << "\tWARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  fs << "\t" << "WARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  fs << "\t" << "WARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  cout << "\t" << "\tExecution aborted" << endl;
-				  fs << "\tExecution aborted" << endl;
-				  fs.close();
-				  return 1;
+				  return abort_analysis(fs, "The Wilcoxon axis-selection step failed: " + Wilcox_failure + ".");
 				}
 				if(Verbose=="YES"){ fs << "Wilcoxon values:" << endl;}
 				for(int i=0;i<Maximum_number_of_axes-2;i++){
 					if(Verbose=="YES"){ fs << Wilcoxon_pvalues[i] << endl;}
 					if(Wilcoxon_pvalues[i]>Wilcoxon_cutoff && Number_of_axes==0){Number_of_axes=i+1;}//NOTICE: For the moment it selects the last axes fulfiling the selected cut-off
 					//cout << Wilcoxon_pvalues[i] << endl;
+				}
+				if(Number_of_axes==0){
+					ostringstream message;
+					message << "No axis met the automatic selection criterion: all " << Maximum_number_of_axes-2
+					        << " Wilcoxon p-values tested were at or below the cut-off " << Wilcoxon_cutoff << " ("
+					        << axis_variance_summary(D_percentage, Maximum_number_of_axes) << "). " << fixed_axes_hint;
+					return abort_analysis(fs, message.str());
 				}
 			}
 		}
@@ -821,13 +884,13 @@ if(Functional_study=='U'){
 		cout << "\t" << "Number of axes selected: " << Number_of_axes <<endl;
 			cout << "\t" << "Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 		for(int i=1;i<=Number_of_axes;i++){
-			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  <<  "  (selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-i,D_percentage_accumulated.Ncols()+1-i))*100 << " %" << endl;
+			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  <<  "  (selected): " << (D_percentage(D_percentage.Ncols()+1-i,D_percentage.Ncols()+1-i))*100 << " %" << endl;
 		}		
 	}
 	fs << "UI: Number of axes selected: " << Number_of_axes <<endl;
 	fs << "UI: Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 	for(int i=1;i<=Number_of_axes;i++){
-		fs << "UI: Percentage of variance explained by the axis "<<  i   <<  "  (selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-i,D_percentage_accumulated.Ncols()+1-i))*100 << " %" << endl;
+		fs << "UI: Percentage of variance explained by the axis "<<  i   <<  "  (selected): " << (D_percentage(D_percentage.Ncols()+1-i,D_percentage.Ncols()+1-i))*100 << " %" << endl;
 	}		
 
 	//if(Verbose=="YES"){
@@ -1127,12 +1190,16 @@ if(Analysis==3){Function_Coordinates_indirect=Function_matrix.t()*V_Reduced;}
 if(Verbose=="YES"){
 	fs << "Cluster_Coordinates: " << endl;
 	fs << "Axes\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\t10th" << endl;
+	// The last row (with two or more groups, their union) is not printed. At most ten axes are printed, largest
+	// first; the loop used to print ten whatever the number of axes and so read before the matrix with fewer.
+	int axes_to_print = min(10, Function_Coordinates_indirect.Ncols());
 	for (int i=0; i<Function_Coordinates_indirect.Nrows()-1;i++){
 		fs << "ClusCoord:" << "\t" << function_names_vector.at(i) << "\t";
-		for (int j=Function_Coordinates_indirect.Ncols()-1;j>Function_Coordinates_indirect.Ncols()-1-9; j--){
-			fs << Function_Coordinates_indirect[i][j] << "\t";
+		for (int axis = 0; axis < axes_to_print; ++axis) {
+			if (axis) fs << "\t";
+			fs << Function_Coordinates_indirect[i][Function_Coordinates_indirect.Ncols()-1-axis];
 		}
-		fs << Function_Coordinates_indirect[i][Function_Coordinates_indirect.Ncols()-1-9] << endl;
+		fs << endl;
 	}
 	fs << endl;
 }
@@ -1204,9 +1271,16 @@ if(Functional_study=='S')
 		else
 		{
 			if(Number_axes_option=='I'){	// Selection of the number of axes by the Wilcoxon test
+				if(Maximum_number_of_axes<2){
+					ostringstream message;
+					message << "Automatic axis selection needs at least 2 informative axes, but only " << Maximum_number_of_axes
+					        << " available (" << axis_variance_summary(D_percentage, Maximum_number_of_axes) << "). " << fixed_axes_hint;
+					return abort_analysis(fs, message.str());
+				}
 				Number_of_axes=1;
 				double* Wilcoxon_pvalues;
 				int Wilcox_error_couldnt_open;
+				string Wilcox_failure;
 				Wilcoxon_test(
 					order,
 					Row_Coordinates_principal_indirect,
@@ -1214,19 +1288,11 @@ if(Functional_study=='S')
 					exec_directory,
 					Wilcoxon_pvalues,
 					Maximum_number_of_axes,
-					Wilcox_error_couldnt_open
+					Wilcox_error_couldnt_open,
+					&Wilcox_failure
 				);
 				if(Wilcox_error_couldnt_open==1){
-				  cout << "\t" << "\tError executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  fs << "\t" << "Error executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  cout << "\t" << "\tWARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  cout << "\t" << "\tWARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  fs << "\t" << "WARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  fs << "\t" << "WARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  cout << "\t" << "\tExecution aborted" << endl;
-				  fs << "\tExecution aborted" << endl;
-				  fs.close();
-				  return 1;
+				  return abort_analysis(fs, "The Wilcoxon axis-selection step failed: " + Wilcox_failure + ".");
 				}
 				if(Verbose=="YES"){ fs << "Wilcoxon values:" << endl;}
 				for(int i=0;i<Maximum_number_of_axes-1;i++){
@@ -1246,10 +1312,10 @@ if(Functional_study=='S')
 		cout << "\t" << "Number of axes selected: " << Number_of_axes <<endl;
 		cout << "\t" << "Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 		for(int i=0;i<Number_of_axes;i++){
-			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()-i,D_percentage_accumulated.Ncols()-i))*100 << " %" << endl;
+			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (selected): " << (D_percentage(D_percentage.Ncols()-i,D_percentage.Ncols()-i))*100 << " %" << endl;
 		}		
-		for(int i=Number_of_axes;i<10;i++){
-			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (not selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()-i,D_percentage_accumulated.Ncols()-i))*100 << " %" << endl;
+		for(int i=Number_of_axes;i<10 && i<D_percentage.Ncols();i++){
+			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (not selected): " << (D_percentage(D_percentage.Ncols()-i,D_percentage.Ncols()-i))*100 << " %" << endl;
 		}	
 	}
 } //NOTICE: Tambi\E9n se puede optar aqu\ED por restringir el numero de ejes
@@ -1322,8 +1388,7 @@ for(int i=0; i<function_information.size()-1;i++){
 	int mysize= int(floor(function_information[i].elements.size()*selected_pertentage_of_residues));
 	//int mysize=int(selected_pertentage_of_residues);
 	
-	char gap_char[1]; gap_char[1]='#';
-	string gap=gap_char;
+	string gap="#";
 	
 	vector<int> elements_array_selected;
 	vector<int> elements_array_selected_rank;
@@ -1341,7 +1406,11 @@ for(int i=0; i<function_information.size()-1;i++){
 			elements_array_selected_dist.push_back(function_information[i].elements_array[j].distance);
 		}
 	}
-	if(next<function_information[i].elements.size()) {
+	// Ties at the cutoff: the elements ranked equal to the last selected one are added. When nothing was selected
+	// (mysize, rounded down, is 0) there is no cutoff and nothing is added; the loop used to compare
+	// elements_array[-1], read before the array, with the first element. (SI B.9 of Rausell et al. 2010 rounds the
+	// count up rather than down; that difference is a methods question and is not changed here.)
+	if(!elements_array_selected.empty() && next<function_information[i].elements.size()) {
 		for(int j=next;j<function_information[i].elements.size();j++) {
 			if(function_information[i].elements_array[j-1].rank==function_information[i].elements_array[j].rank){
 				if(function_information[i].elements_array[j].aminoacid_1st!=gap){
@@ -1411,20 +1480,18 @@ if(Verbose=="YES"){
 		fs << "    " << function_information[j].name;
 	}
 	fs << endl;
-	int mypointer=0;
+	// Positions that kept at least one indicator column, parsed once: rescanning the columns for
+	// every position (the pointer advanced by one per position) was quadratic in alignment length.
+	vector<char> position_kept(initial_number_of_positions+2,0);
+	for (int j=0; j<Column_Coordinates.Nrows();j++){
+		vector<string> tmp_aminoacid_position;
+		Tokenize(position_aminoacid_vector.at(j),tmp_aminoacid_position,"/");
+		int tmp_pos=atoi(tmp_aminoacid_position[0].c_str());
+		if(tmp_pos>=1 && tmp_pos<=initial_number_of_positions){position_kept[tmp_pos]=1;}
+	}
 	for (int i=0; i<initial_number_of_positions;i++){
 	  fs << "RCM: "  << i+1 << "\t";
-		int empty=0;
-		for (int j=mypointer; j<Column_Coordinates.Nrows();j++){
-			vector<string> tmp_aminoacid_position;
-			Tokenize(position_aminoacid_vector.at(j),tmp_aminoacid_position,"/");
-			int tmp_pos=atoi(tmp_aminoacid_position[0].c_str());
-			if(i+1==tmp_pos){
-				empty=1;
-				mypointer++;
-				break;
-			}
-		}
+		int empty=position_kept[i+1];
 		for (int j=0; j<number_of_functions-1;j++){
 			if(empty==1){
 				fs << setw(4) << setprecision(0) << (int)Position_rank_per_fingerprint[i][j];
@@ -1647,7 +1714,10 @@ cout << "\t" << "Program finished OK. All outputs written to outfile" << endl;
 fs.close();
 
 }
-catch(Exception){cout << Exception::what() << endl;}
+// Any exception means the analysis did not finish: never report success.
+catch(Exception){cout << Exception::what() << endl; return 1;}
+catch(const std::exception &e){cout << "Unexpected error: " << e.what() << endl; return 1;}
+catch(...){cout << "Unexpected error" << endl; return 1;}
 
 return 0;
 
