@@ -23,6 +23,12 @@ ChromDet has been tested on UNIX/Linux and MacOS systems.
 -  cd ChromDet/S3Det_modified/
 -  make
 
+S3det writes temporary files to `$TMPDIR`, or to `tmp_directory` in
+`S3Det_modified/conf.h` when `TMPDIR` is unset. It calls R as `R` from `PATH` unless
+`order` in `conf.h` gives another command. S3det reads `conf.h` and
+`S3det_Wilcoxon_test.R` from its own directory, which must stay together with the
+executable.
+
 ## Running S3det
 
 ### Files

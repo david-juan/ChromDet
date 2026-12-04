@@ -143,3 +143,16 @@ is small for large alignments, relative effects can remain substantial for weak
 axes near the threshold, and the retention rule can affect the normalization
 denominator. These methodological corrections are kept separate from this
 reporting fix.
+
+## Temporary files and Wilcoxon diagnostics (December 4, 2026)
+
+`TMPDIR`, when set, takes precedence over `tmp_directory` in `conf.h`. Failures of
+the Wilcoxon step now name the failed operation (temporary directory, input file,
+R start-up, R exit status, or R output) instead of a generic request to check the R
+installation.
+
+Tests: a missing `TMPDIR` directory makes the engine fail with that path in its
+message, even though `conf.h` names a writable default; a writable `TMPDIR` is used
+and left without workspace files. Unit-level tests check the message for each
+failed operation. Twenty-seven regression tests passed with the stock `conf.h`
+(`/tmp/`) in a sandbox where only `TMPDIR` was writable.

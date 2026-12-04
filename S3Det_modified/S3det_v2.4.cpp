@@ -400,6 +400,9 @@ if(Conf_error_couldnt_open==1){
 	fs.close();
 	return 1;
 }
+// TMPDIR, as set by the user or a batch scheduler, takes precedence over the conf.h default.
+const char *environment_tmp = getenv("TMPDIR");
+if(environment_tmp != NULL && *environment_tmp){tmp_directory = environment_tmp;}
 if(error_loading_conf_file==1){
 	string conf_file_string=conf_file;
 	cout << "\t" << "\tError loading file " <<  conf_file_string << endl << "\t\tRequired arguments are not in a proper format" << endl;
@@ -812,6 +815,7 @@ if(Functional_study=='U'){
 				Number_of_axes=0;
 				double* Wilcoxon_pvalues;
 				int Wilcox_error_couldnt_open;
+				string Wilcox_failure;
 				Wilcoxon_test(
 					order,
 					Row_Coordinates_principal_indirect,
@@ -819,19 +823,11 @@ if(Functional_study=='U'){
 					exec_directory,
 					Wilcoxon_pvalues,
 					Maximum_number_of_axes,
-					Wilcox_error_couldnt_open
+					Wilcox_error_couldnt_open,
+					&Wilcox_failure
 				);
 				if(Wilcox_error_couldnt_open==1){
-				  cout << "\t" << "\tError executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  fs << "\t" << "Error executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  cout << "\t" << "\tWARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  cout << "\t" << "\tWARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  fs << "\t" << "WARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  fs << "\t" << "WARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  cout << "\t" << "\tExecution aborted" << endl;
-				  fs << "\tExecution aborted" << endl;
-				  fs.close();
-				  return 1;
+				  return abort_analysis(fs, "The Wilcoxon axis-selection step failed: " + Wilcox_failure + ".");
 				}
 				if(Verbose=="YES"){ fs << "Wilcoxon values:" << endl;}
 				for(int i=0;i<Maximum_number_of_axes-2;i++){
@@ -1250,6 +1246,7 @@ if(Functional_study=='S')
 				Number_of_axes=1;
 				double* Wilcoxon_pvalues;
 				int Wilcox_error_couldnt_open;
+				string Wilcox_failure;
 				Wilcoxon_test(
 					order,
 					Row_Coordinates_principal_indirect,
@@ -1257,19 +1254,11 @@ if(Functional_study=='S')
 					exec_directory,
 					Wilcoxon_pvalues,
 					Maximum_number_of_axes,
-					Wilcox_error_couldnt_open
+					Wilcox_error_couldnt_open,
+					&Wilcox_failure
 				);
 				if(Wilcox_error_couldnt_open==1){
-				  cout << "\t" << "\tError executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  fs << "\t" << "Error executing S3det_Wilcoxon_test.R ; its temporary output file couldn't be found or opened" << endl;
-				  cout << "\t" << "\tWARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  cout << "\t" << "\tWARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  fs << "\t" << "WARNING: Please, check that R-package is installed and running according to the conf.h file" << endl;
-				  fs << "\t" << "WARNING: You might also consider changing the conf.h file and then recompiling S3det" << endl;
-				  cout << "\t" << "\tExecution aborted" << endl;
-				  fs << "\tExecution aborted" << endl;
-				  fs.close();
-				  return 1;
+				  return abort_analysis(fs, "The Wilcoxon axis-selection step failed: " + Wilcox_failure + ".");
 				}
 				if(Verbose=="YES"){ fs << "Wilcoxon values:" << endl;}
 				for(int i=0;i<Maximum_number_of_axes-1;i++){

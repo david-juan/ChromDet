@@ -2,6 +2,9 @@
 #include <unistd.h>
 #include <sstream>
 #include <limits>
+#include <cerrno>
+#include <cstring>
+#include <sys/wait.h>
 #include "./boost_1_64_0/boost/regex.hpp" //Necessary for the BOOST_REGEX LIBRARY - C Library dealing with Regular Expressions
 extern "C"{
 #include "./cluster-1.49/src/cluster.h"
@@ -970,25 +973,38 @@ void Wilcoxon_test(
     string exec_directory,
     double* & Wilcoxon_pvalues,
     int Maximum_number_of_axes,
-    int & error_couldnt_open
+    int & error_couldnt_open,
+    string *failure = NULL      // receives the failing step when error_couldnt_open is set
 )
 {
+    string ignored;
+    string &why = failure ? *failure : ignored;
     error_couldnt_open = 1;
     Wilcoxon_pvalues = NULL;
     if (Maximum_number_of_axes < 2 ||
         Maximum_number_of_axes > Row_Coordinates_principal_indirect.Ncols() ||
-        Row_Coordinates_principal_indirect.Nrows() < 2) return;
+        Row_Coordinates_principal_indirect.Nrows() < 2) {
+        why = "the test needs at least two axes and two sequences";
+        return;
+    }
 
     string pattern = tmp_directory + "/chromdet-wilcoxon-XXXXXX";
     vector<char> buffer(pattern.begin(), pattern.end());
     buffer.push_back('\0');
     char *created = mkdtemp(&buffer[0]);
-    if (created == NULL) return;
+    if (created == NULL) {
+        why = "cannot create a temporary directory in " + tmp_directory + " (" + strerror(errno) +
+              "); set TMPDIR, or tmp_directory in conf.h, to a writable directory";
+        return;
+    }
     Wilcoxon_workspace workspace;
     workspace.directory = created;
     string input = workspace.directory + "/tmp_Wilcoxon_test_input.txt";
     ofstream tmp1(input.c_str());
-    if (!tmp1) return;
+    if (!tmp1) {
+        why = "cannot write " + input + " (" + strerror(errno) + ")";
+        return;
+    }
     int nc = Row_Coordinates_principal_indirect.Ncols() - 1;
     for (int i = 0; i < Row_Coordinates_principal_indirect.Nrows(); ++i) {
         double squared_dist = 0;
@@ -1000,20 +1016,30 @@ void Wilcoxon_test(
         tmp1 << "\n";
     }
     tmp1.close();
-    if (!tmp1) return;
+    if (!tmp1) {
+        why = "cannot finish writing " + input;
+        return;
+    }
 
     string script = exec_directory + "/S3det_Wilcoxon_test.R";
     string command = wilcoxon_shell_quote(order) + " --vanilla --slave --args " +
         wilcoxon_shell_quote(workspace.directory) + " < " + wilcoxon_shell_quote(script) +
         " > " + wilcoxon_shell_quote(workspace.directory + "/R_stdout") + " 2>&1";
-    if (system(command.c_str()) != 0) {
+    int status = system(command.c_str());
+    if (status != 0) {
         // Forward R's diagnostics before the invocation's private files are removed.
         ifstream diagnostics((workspace.directory + "/R_stdout").c_str());
-        cerr << diagnostics.rdbuf();
+        if (diagnostics.peek() != EOF) cerr << diagnostics.rdbuf();
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        ostringstream message;
+        if (code == 127) message << "R could not be started with the command '" << order << "'; set order in conf.h";
+        else message << "R exited with status " << code << " while running " << script << " (its output is shown above)";
+        why = message.str();
         return;
     }
 
     ifstream tmp2((workspace.directory + "/tmp_Wilcoxon_test_output.txt").c_str());
+    why = "R did not produce the expected p-values";
     if (!tmp2) return;
     vector<double> values;
     string line;
@@ -1030,6 +1056,7 @@ void Wilcoxon_test(
     Wilcoxon_pvalues = new double[values.size()];
     for (size_t i = 0; i < values.size(); ++i) Wilcoxon_pvalues[i] = values[i];
     error_couldnt_open = 0;
+    why.clear();
 }
 //**************************************************************************************************************************************
 void kmeans(

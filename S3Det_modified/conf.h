@@ -1,6 +1,6 @@
 
 //Conf for local
-//Directory where temporary files created during the execution of S3det program will be hosted. Caution: keep this directory alive.
+//Default directory for temporary files created by S3det; the TMPDIR environment variable, when set, takes precedence.
 	string tmp_directory="/tmp/";
 //Directory where S3det_Wilcoxon_test.R file is hosted
 	string exec_directory="./";

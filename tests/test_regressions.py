@@ -313,6 +313,9 @@ class WilcoxonProcessTests(ScratchTest):
 #include <cstdlib>
 #include <iomanip>
 #include <unistd.h>
+#include <cerrno>
+#include <cstring>
+#include <sys/wait.h>
 using namespace std;
 struct Matrix {
     int Nrows() const { return 4; }
@@ -324,9 +327,9 @@ struct Matrix {
 };
 ''' + header[start:end] + '''
 int main(int argc, char **argv) {
-    double *p = NULL; int error = 0;
-    Wilcoxon_test(argv[1], Matrix(), argv[2], argv[3], p, 3, error);
-    if (error) return 7;
+    double *p = NULL; int error = 0; string failure;
+    Wilcoxon_test(argv[1], Matrix(), argv[2], argv[3], p, 3, error, &failure);
+    if (error) { cerr << "FAILURE: " << failure << endl; return 7; }
     cout << setprecision(17) << p[0] << " " << p[1] << endl;
     delete[] p;
 }
@@ -352,8 +355,8 @@ content = {'good':'0.2\\n0.4\\n', 'short':'0.2\\n', 'extra':'0.2\\n0.4\\n0.6\\n'
 (work / 'tmp_Wilcoxon_test_output.txt').write_text(content)
 ''')
 
-    def invoke(self, mode='good'):
-        return run(self.binary, self.runner, self.directory, self.directory,
+    def invoke(self, mode='good', runner=None, tmp=None):
+        return run(self.binary, runner or self.runner, tmp or self.directory, self.directory,
                    env=dict(os.environ, MODE=mode, PARENT_WORK=str(self.directory)))
 
     def test_concurrent_calls_are_isolated_and_cleaned(self):
@@ -363,6 +366,15 @@ content = {'good':'0.2\\n0.4\\n', 'short':'0.2\\n', 'extra':'0.2\\n0.4\\n0.6\\n'
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(list(map(float, result.stdout.split())), [0.2, 0.4])
         self.assertEqual(list(self.directory.glob('chromdet-wilcoxon-*')), [])
+
+    def test_setup_failures_name_the_step(self):
+        missing = self.directory / 'no such directory'
+        result = self.invoke(tmp=missing)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f'cannot create a temporary directory in {missing}', result.stderr)
+        result = self.invoke(runner=self.directory / 'no-such-R')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('could not be started', result.stderr)
 
     @unittest.skipUnless(shutil.which('R') and shutil.which('Rscript'), 'R required')
     def test_real_R_roundtrip(self):
@@ -387,6 +399,8 @@ content = {'good':'0.2\\n0.4\\n', 'short':'0.2\\n', 'extra':'0.2\\n0.4\\n0.6\\n'
             with self.subTest(mode=mode):
                 result = self.invoke(mode)
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn('exited with status 12' if mode == 'fail'
+                              else 'did not produce the expected p-values', result.stderr)
                 self.assertEqual(list(self.directory.glob('chromdet-wilcoxon-*')), [])
         self.assertTrue((self.directory / 'tmp_Wilcoxon_test_output.txt').exists())
 
@@ -457,13 +471,27 @@ class EngineIntegrationTests(ScratchTest):
             self.assertLess(int(row[1]), int(row[2]))
             self.assertTrue(set(row[4:]).issubset(set('ABCD')))
 
-    def engine(self, sequences, *options):
+    def engine(self, sequences, *options, env=None):
         """Run the built engine on an alignment; it reads conf.h from its own directory."""
         fasta = self.directory / 'probe.fa'
         fasta.write_text(''.join(f'>{name}\n{seq}\n' for name, seq in sequences))
         engine = os.environ['CHROMDET_ENGINE']
         return run(Path(engine) / 'S3det_v2.4.exe', '-i', fasta, '-o', self.directory / 'probe.s3',
-                   *options, cwd=engine)
+                   *options, cwd=engine, env=env)
+
+    def test_tmpdir_takes_precedence_over_conf(self):
+        # Automatic axis selection runs the Wilcoxon step, which creates its workspace in TMPDIR.
+        sequences = self.unequal_groups()
+        scratch = self.directory / 'tmp'
+        scratch.mkdir()
+        result = self.engine(sequences, env=dict(os.environ, TMPDIR=str(scratch)))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        # The engine's workspace was created there and removed (R may keep its own Rtmp folder).
+        self.assertEqual(list(scratch.glob('chromdet-wilcoxon-*')), [])
+        missing = self.directory / 'no such directory'
+        result = self.engine(sequences, env=dict(os.environ, TMPDIR=str(missing)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f'cannot create a temporary directory in {missing}', result.stdout)
 
     def test_too_few_axes_stop_with_guidance(self):
         # H1/H2: identical 3-way (2 axes) or 2-way (1 axis) partitions in every column used to
