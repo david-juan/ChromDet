@@ -39,6 +39,28 @@ using namespace RBD_LIBRARIES;
 
 #include "S3det_v2.4.h"//Declaration & definition of structures and functions
 
+// An analysis that cannot proceed is reported on stdout and in the output file; the caller returns 1.
+static int abort_analysis(ofstream &fs, const string &message) {
+	cout << "\t\t" << message << endl << "\t\tExecution aborted" << endl;
+	fs << "ER: " << message << endl << "\tExecution aborted" << endl;
+	fs.close();
+	return 1;
+}
+
+// Percentage of variance per axis, largest first (Newmat stores the largest eigenvalue last).
+static string axis_variance_summary(DiagonalMatrix &D_percentage, int axes) {
+	ostringstream out;
+	int n = D_percentage.Ncols();
+	for (int i = 1; i <= axes && i <= n; ++i)
+		out << (i > 1 ? ", " : "") << "axis " << i << ": " << D_percentage(n + 1 - i, n + 1 - i) * 100 << " %";
+	return out.str();
+}
+
+// Choosing the number of axes is an analytical decision, so it is never made silently.
+static const string fixed_axes_hint =
+	"Choose the number of axes explicitly with option -x N (through ChromDet: -f \"-x N\" for "
+	"run_S3det_analysis.pl, -c \"-x N\" for S3det_interface.pl).";
+
 //_______________________________________________________________________________________________________________________
 //                                             STARTS MAIN
 int main (int argc, char *argv[]) {
@@ -547,6 +569,9 @@ eigen_descomposition(
 cout << "\t" << "Eigen decomposition finished" << "\n";
 // The requested axis budget cannot exceed the available sample coordinates.
 Maximum_number_of_axes = min(Maximum_number_of_axes, Row_Coordinates_principal_indirect.Ncols());
+if(Row_Coordinates_principal_indirect.Ncols()<1){
+	return abort_analysis(fs, "No informative axis remained after the eigendecomposition; the sequences cannot be ordinated.");
+}
 if(Verbose=="YES"){
 /*	fs << "Row_Coordinates_principal_indirect: " << endl << setw(8) << setprecision(10) << Row_Coordinates_principal_indirect << "\n" << "\n";
 	//fs << "Row_Coordinates_standard: " << endl << setw(8) << setprecision(10) << Row_Coordinates_standard << "\n" << "\n";
@@ -777,6 +802,13 @@ if(Functional_study=='U'){
 		else
 		{
 			if(Number_axes_option=='I'){	// Selection of the number of axes by the Wilcoxon test
+				// The selection loop examines Maximum_number_of_axes-2 p-values, so it needs at least three axes.
+				if(Maximum_number_of_axes<3){
+					ostringstream message;
+					message << "Automatic axis selection needs at least 3 informative axes, but only " << Maximum_number_of_axes
+					        << " available (" << axis_variance_summary(D_percentage, Maximum_number_of_axes) << "). " << fixed_axes_hint;
+					return abort_analysis(fs, message.str());
+				}
 				Number_of_axes=0;
 				double* Wilcoxon_pvalues;
 				int Wilcox_error_couldnt_open;
@@ -806,6 +838,13 @@ if(Functional_study=='U'){
 					if(Verbose=="YES"){ fs << Wilcoxon_pvalues[i] << endl;}
 					if(Wilcoxon_pvalues[i]>Wilcoxon_cutoff && Number_of_axes==0){Number_of_axes=i+1;}//NOTICE: For the moment it selects the last axes fulfiling the selected cut-off
 					//cout << Wilcoxon_pvalues[i] << endl;
+				}
+				if(Number_of_axes==0){
+					ostringstream message;
+					message << "No axis met the automatic selection criterion: all " << Maximum_number_of_axes-2
+					        << " Wilcoxon p-values tested were at or below the cut-off " << Wilcoxon_cutoff << " ("
+					        << axis_variance_summary(D_percentage, Maximum_number_of_axes) << "). " << fixed_axes_hint;
+					return abort_analysis(fs, message.str());
 				}
 			}
 		}
@@ -1202,6 +1241,12 @@ if(Functional_study=='S')
 		else
 		{
 			if(Number_axes_option=='I'){	// Selection of the number of axes by the Wilcoxon test
+				if(Maximum_number_of_axes<2){
+					ostringstream message;
+					message << "Automatic axis selection needs at least 2 informative axes, but only " << Maximum_number_of_axes
+					        << " available (" << axis_variance_summary(D_percentage, Maximum_number_of_axes) << "). " << fixed_axes_hint;
+					return abort_analysis(fs, message.str());
+				}
 				Number_of_axes=1;
 				double* Wilcoxon_pvalues;
 				int Wilcox_error_couldnt_open;
@@ -1644,7 +1689,10 @@ cout << "\t" << "Program finished OK. All outputs written to outfile" << endl;
 fs.close();
 
 }
-catch(Exception){cout << Exception::what() << endl;}
+// Any exception means the analysis did not finish: never report success.
+catch(Exception){cout << Exception::what() << endl; return 1;}
+catch(const std::exception &e){cout << "Unexpected error: " << e.what() << endl; return 1;}
+catch(...){cout << "Unexpected error" << endl; return 1;}
 
 return 0;
 

@@ -104,7 +104,18 @@ for my $option (['-a', $beds_file], ['-c', $collapses_file],
 }
 push @prepare, '-v' if $verbose;
 print STDERR "Running @prepare\n" if $verbose;
-system(@prepare) == 0 or die "Preprocessing failed (status $?)\n";
+my $prepare_status = system(@prepare);
+if ($prepare_status != 0) {
+    # S3det_interface.pl never runs, so earlier result tables are retired here (renamed, never deleted).
+    for my $file (map { "$bed_dir/${out_pre}_collapsed_filtered_$_" } 'chromatin_space.tsv', 'CDRs.tsv') {
+        next unless -e $file;
+        my ($stale, $n) = ("$file.stale", 1);
+        $stale = "$file.stale." . ++$n while -e $stale;
+        if (rename $file, $stale) { print STDERR "Earlier result $file does not come from this run; renamed to $stale\n"; }
+        else { print STDERR "WARNING: earlier result $file does not come from this run and could not be renamed: $!\n"; }
+    }
+    die "Preprocessing failed (status $prepare_status)\n";
+}
 
 $abs_bed_dir = abs_path($bed_dir);
 my @run = ($^X, "$Bin/S3det_interface.pl", '-d', $abs_bed_dir,

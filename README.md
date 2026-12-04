@@ -107,5 +107,21 @@ column per sample containing its collapsed chromatin state. This corrects the
 previous header/data mismatch; downstream readers of the old malformed layout
 must be updated.
 
+`S3det_interface.pl` checks the S3det report before writing results. It writes the
+chromatin-space and CDR tables to temporary files and renames them into place only
+when both are complete. A run stops with a nonzero exit status, and publishes no
+new chromatin-space or CDR table, when S3det fails or finishes incompletely,
+removes samples as outliers, cannot choose the number of axes automatically, or
+reports invalid values or CDR rows. Messages name the samples or axes involved.
+
+Tables left by an earlier run under the same names are then renamed with a
+`.stale` suffix (`.stale.2`, and so on), never deleted, so they cannot be mistaken
+for results of the failed run. `run_S3det_analysis.pl` does the same when
+preprocessing fails. The raw S3det output (`.s3`) and the preprocessing files are
+still written directly and can come from a failed run.
+
+A fixed number of axes can be supplied with `-f "-x N"` (`run_S3det_analysis.pl`)
+or `-c "-x N"` (`S3det_interface.pl`); choosing it is an analytical decision.
+
 See [validation notes](docs/correctness-validation.md) for the checked cases,
 build procedure, and remaining limitations.

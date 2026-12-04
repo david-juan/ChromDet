@@ -6,6 +6,7 @@ CHROMDET_ROOT may select a disposable baseline checkout for negative controls.
 import concurrent.futures
 import math
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -100,6 +101,20 @@ class PreprocessingTests(ScratchTest):
         self.assertTrue(sentinel.exists(), result.stderr)
         self.assertEqual([r[0] for r in self.records()], ['chr1', 'chrX'])
 
+    def test_master_retires_earlier_tables_when_preprocessing_fails(self):
+        tools = self.directory / 'tools'
+        tools.mkdir()
+        exe = tools / 'bedtools'
+        exe.write_text('#!/bin/sh\nexit 7\n')
+        exe.chmod(0o755)
+        earlier = self.directory / 'samples_collapsed_filtered_CDRs.tsv'
+        earlier.write_text('earlier run\n')
+        result = self.prepare([('chr1', 0, 200, 'AABB')], master=True, extra=('-b', tools))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(earlier.exists())
+        self.assertEqual((self.directory / 'samples_collapsed_filtered_CDRs.tsv.stale').read_text(),
+                         'earlier run\n')
+
     def test_intersect_failure_is_not_masked_by_downstream_processing(self):
         tools = self.directory / 'tools'
         tools.mkdir()
@@ -121,20 +136,117 @@ class FailureAndParserTests(ScratchTest):
         self.assertIn('Preprocessing failed', result.stderr)
         self.assertNotIn('S3det execution', result.stderr)
 
-    def test_cdr_schema_and_sample_reordering(self):
-        self.executable('S3det_v2.4.exe', '''#!/usr/bin/perl
-my %a = @ARGV; open my $f, '>', $a{'-o'} or die $!;
-print $f "UI: Number of axes selected: 1\\nUI: Number of groups selected: 2\\nSeqCoord: s1 0.1\\nSeqCoord: s2 0.2\\nCL: s1 2\\nCL: s2 1\\nRE: 1 x x x 1_vs_2\\n";
+    # A complete minimal engine report for two samples, in the engine's own line formats.
+    # One axis is selected and one coordinate printed, so the selected value ends its line.
+    COMPLETE = ('UI: Initial number of positions: 1\n'
+                'UI: Final number of positions after removing gappy columns: 1\n'
+                'SeqCoord:\ts1\t0.1\nSeqCoord:\ts2\t0.2\n'
+                'UI: Number of axes selected: 1\n'
+                'UI: Percentage of variance explained by the axis 1  (selected): 90 %\n'
+                'SC: YES\nUI: Number of groups selected: 2\nCL: s1\t2\nCL: s2\t1\n'
+                'GD: YES\nPR: YES\nRE: 1 x x x 1_vs_2\n')
+    INDEX = '#Chr\tStart\tEnd\ts1|s2\ts1|s2\nchr1\t0\t200\tA|B\t1|2\n'
+    TABLES = ('input_chromatin_space.tsv', 'input_CDRs.tsv')
+
+    def interface(self, report, index=INDEX, exit_status=0):
+        """Run S3det_interface.pl against a stub engine that writes `report`, then exits."""
+        (self.directory / 'report.txt').write_text(report)
+        self.executable('S3det_v2.4.exe', f'''#!/usr/bin/perl
+my %a = @ARGV; open my $f, '>', $a{{'-o'}} or die $!;
+open my $r, '<', 'report.txt' or die $!; print {{$f}} <$r>; exit {exit_status};
 ''')
         (self.directory / 'input.fa').write_text('>s1\nK\n>s2\nV\n')
-        (self.directory / 'input.tab').write_text(
-            '#Chr\tStart\tEnd\ts1|s2\ts1|s2\nchr1\t0\t200\tA|B\t1|2\n')
-        result = run('perl', ROOT / 'scripts/S3det_interface.pl', '-d', self.directory,
-                     '-s', self.directory, '-f', 'input.fa', '-x', 'input.tab')
+        (self.directory / 'input.tab').write_text(index)
+        return run('perl', ROOT / 'scripts/S3det_interface.pl', '-d', self.directory,
+                   '-s', self.directory, '-f', 'input.fa', '-x', 'input.tab')
+
+    def assertNoTablesOrTemporaries(self):
+        self.assertEqual(list(self.directory.glob('*.tsv*')), [])
+        self.assertEqual(list(self.directory.glob('.input_*')), [])
+
+    def table(self, name):
+        return [r.split('\t') for r in (self.directory / name).read_text().splitlines()]
+
+    def test_cdr_schema_and_sample_reordering(self):
+        result = self.interface(self.COMPLETE)
         self.assertEqual(result.returncode, 0, result.stderr)
-        rows = [r.split('\t') for r in (self.directory / 'input_CDRs.tsv').read_text().splitlines()]
-        self.assertEqual(rows, [['#Chr', 'Start', 'End', 'ClustersSplit', 's2', 's1'],
-                                ['chr1', '0', '200', '1_vs_2', 'B', 'A']])
+        self.assertEqual(self.table('input_CDRs.tsv'),
+                         [['#Chr', 'Start', 'End', 'ClustersSplit', 's2', 's1'],
+                          ['chr1', '0', '200', '1_vs_2', 'B', 'A']])
+
+    def test_space_table_keeps_each_sample_on_one_row(self):
+        # H4: the selected coordinate ends its engine line; its line ending must not split the row.
+        result = self.interface(self.COMPLETE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table('input_chromatin_space.tsv'),
+                         [['#Sample', 'PC1 (90%)', 'Cluster'],
+                          ['s2', '0.2', 'Cluster_1'], ['s1', '0.1', 'Cluster_2']])
+
+    def test_incomplete_engine_output_writes_no_tables(self):
+        # H1: an engine that exits 0 without finishing must not yield result tables.
+        cases = {'stops before clustering': self.COMPLETE.split('SC: YES')[0],
+                 'no selected axis': self.COMPLETE.replace('UI: Number of axes selected: 1\n', ''),
+                 'sample without cluster': self.COMPLETE.replace('CL: s2\t1\n', ''),
+                 'too few groups': self.COMPLETE.replace('GD: YES', 'GD: NO')}
+        base = self.directory
+        for name, report in cases.items():
+            with self.subTest(name):
+                self.directory = base / name.replace(' ', '_')  # isolated: no state from other cases
+                self.directory.mkdir()
+                result = self.interface(report)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(list(self.directory.glob('*.tsv')), [])
+
+    def test_samples_removed_by_engine_stop_the_run(self):
+        # H3: the engine dropped s2, so the two tables would describe different sample sets.
+        report = 'OUT: s2\n' + self.COMPLETE.replace('SeqCoord:\ts2\t0.2\n', '').replace('CL: s2\t1\n', '')
+        result = self.interface(report)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('outliers', result.stderr)
+        self.assertIn('s2', result.stderr)
+        self.assertEqual(list(self.directory.glob('*.tsv')), [])
+
+    def test_invalid_values_write_no_tables(self):
+        # Numbers, group counts and CDR rows are all checked before either table is opened.
+        c, i = self.COMPLETE, self.INDEX
+        cases = {'coordinate nan': (c.replace('s1\t0.1', 's1\tnan'), i),
+                 'coordinate text': (c.replace('s1\t0.1', 's1\tabc'), i),
+                 'variance inf': (c.replace(': 90 %', ': inf %'), i),
+                 'variance above 100': (c.replace(': 90 %', ': 150 %'), i),
+                 'group count': (c.replace('groups selected: 2', 'groups selected: 3'), i),
+                 'group label': (c.replace('CL: s1\t2', 'CL: s1\t3'), i),
+                 'CDR position past the index': (c.replace('RE: 1 ', 'RE: 2 '), i),
+                 'CDR position zero': (c.replace('RE: 1 ', 'RE: 0 '), i),
+                 'CDR state count': (c, i.replace('A|B\t', 'A|B|C\t')),
+                 'alignment length': (c.replace('positions: 1\n', 'positions: 2\n', 1), i)}
+        base = self.directory
+        for name, (report, index) in cases.items():
+            with self.subTest(name):
+                self.directory = base / name.replace(' ', '_')  # isolated: no state from other cases
+                self.directory.mkdir()
+                result = self.interface(report, index)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNoTablesOrTemporaries()
+
+    def test_failed_rerun_retires_earlier_tables(self):
+        # Earlier tables must not look like results of a failed rerun; they are renamed, never deleted.
+        self.assertEqual(self.interface(self.COMPLETE).returncode, 0)
+        first = {name: (self.directory / name).read_text() for name in self.TABLES}
+        result = self.interface(self.COMPLETE, exit_status=3)             # the engine fails
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('renamed', result.stderr)
+        for name in self.TABLES:
+            self.assertFalse((self.directory / name).exists())
+            self.assertEqual((self.directory / f'{name}.stale').read_text(), first[name])
+        self.assertEqual(self.interface(self.COMPLETE).returncode, 0)     # a success publishes anew
+        self.assertEqual(len(list(self.directory.glob('*.stale*'))), 2)
+        result = self.interface(self.COMPLETE.replace('s1\t0.1', 's1\tnan'))  # validation fails
+        self.assertNotEqual(result.returncode, 0)
+        for name in self.TABLES:
+            self.assertFalse((self.directory / name).exists())
+            self.assertTrue((self.directory / f'{name}.stale').exists())   # the older copy is kept
+            self.assertTrue((self.directory / f'{name}.stale.2').exists())
+        self.assertEqual(list(self.directory.glob('.input_*')), [])
 
 
 @unittest.skipUnless(shutil.which('Rscript'), 'Rscript required')
@@ -320,6 +432,48 @@ class EngineIntegrationTests(ScratchTest):
         for row in cdrs[1:]:
             self.assertLess(int(row[1]), int(row[2]))
             self.assertTrue(set(row[4:]).issubset(set('ABCD')))
+
+    def engine(self, sequences, *options):
+        """Run the built engine on an alignment; it reads conf.h from its own directory."""
+        fasta = self.directory / 'probe.fa'
+        fasta.write_text(''.join(f'>{name}\n{seq}\n' for name, seq in sequences))
+        engine = os.environ['CHROMDET_ENGINE']
+        return run(Path(engine) / 'S3det_v2.4.exe', '-i', fasta, '-o', self.directory / 'probe.s3',
+                   *options, cwd=engine)
+
+    def test_too_few_axes_stop_with_guidance(self):
+        # H1/H2: identical 3-way (2 axes) or 2-way (1 axis) partitions in every column used to
+        # end in a silent zero-axis selection or a misleading R error.
+        three = [(f's{i}', ''.join('KVg'[(i // 3 + p) % 3] for p in range(40))) for i in range(9)]
+        two = [(f's{i}', ''.join('KV'[(i // 3 + p) % 2] for p in range(40))) for i in range(6)]
+        for name, sequences in [('two axes', three), ('one axis', two)]:
+            with self.subTest(name):
+                result = self.engine(sequences)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('-x N', result.stdout)
+                self.assertNotIn('S3det_Wilcoxon_test.R', result.stdout)
+        # The suggested remedy works: a fixed axis count recovers the three planted groups.
+        result = self.engine(three, '-x', '2')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('Number of groups selected: 3', result.stdout)
+
+    def test_engine_outlier_removal_stops_the_interface(self):
+        # H3 with the real engine: one sample shares no state with any other sample.
+        rng = random.Random(3)
+        names = [f's{i}' for i in range(6)] + ['odd']
+        seqs = {n: ''.join(('K' if (i < 3) == (p % 2 == 0) else 'V') if p % 5 else rng.choice('KV')
+                           for p in range(200)) for i, n in enumerate(names[:6])}
+        seqs['odd'] = ''.join(rng.choice('gij') for _ in range(200))
+        (self.directory / 'x.fa').write_text(''.join(f'>{n}\n{seqs[n]}\n' for n in names))
+        header = '|'.join(names)
+        (self.directory / 'x.tab').write_text(f'#Chr\tStart\tEnd\t{header}\t{header}\n' + ''.join(
+            f'chr1\t{p * 200}\t{p * 200 + 200}\t' + '|'.join(seqs[n][p] for n in names) + '\t1\n'
+            for p in range(200)))
+        result = run('perl', ROOT / 'scripts/S3det_interface.pl', '-d', self.directory,
+                     '-s', os.environ['CHROMDET_ENGINE'], '-f', 'x.fa', '-x', 'x.tab')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('odd', result.stderr)
+        self.assertEqual(list(self.directory.glob('*.tsv')), [])
 
 
 if __name__ == '__main__':

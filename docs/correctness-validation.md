@@ -84,3 +84,34 @@ The bounded integration run exposed an additional small-sample defect: a fixed
 budget of ten axes exceeded the available dimensions. The budget and verbose
 coordinate output are now bounded by the actual matrix dimensions. No broader
 axis-selection or clustering-method redesign is included.
+
+## Fail-safe changes (December 4, 2026)
+
+An external review confirmed three silent-failure paths and found a fourth; a
+follow-up review asked for stricter validation and safe publication of results.
+After these changes, a failed run of `S3det_interface.pl` exits with a nonzero
+status and publishes no new chromatin-space or CDR table. Tables from an earlier
+run with the same names are renamed with a `.stale` suffix, never deleted.
+`run_S3det_analysis.pl` does the same when preprocessing fails. The raw S3det
+output (`.s3`) and the preprocessing files are still written directly, so they can
+come from a failed run.
+
+| Correction | Independent check |
+| --- | --- |
+| The engine returns nonzero after any exception. Automatic axis selection stops with guidance when fewer than three axes are available or when no axis is selected. | Real-engine tests: two-axis and one-axis fixtures fail with a message naming `-x`, not R. With `-x 2`, the two-axis fixture recovers its three planted groups. Before the change, the two-axis fixture exited 0 after a Newmat index error, and the one-axis fixture reported an R failure. |
+| `S3det_interface.pl` validates the engine report before opening either table: completion markers; selected axes; finite variance values between 0 and 100; finite coordinates for every indexed sample; a reported group count equal to the number of assigned groups, numbered from 1; an alignment length equal to the number of indexed regions; and, for every CDR, a valid position and one state per sample. | Stub-engine tests for truncated output, a missing axis count, a missing cluster, insufficient group diversity, `nan`, text, `inf` and out-of-range values, a wrong group count or label, CDR positions outside the index, a wrong state count and a wrong alignment length. |
+| Samples removed by the engine's identity filter stop the run and are named. | Stub-engine and real-engine tests. The previous parser wrote tables describing different sample sets and exited 0. |
+| Line endings are removed before chromatin-space rows are built. | A stub test places the selected coordinate at the end of its line; the previous parser split each row in two. A real run with `-s 0 -x 6` wrote 8 lines of 8 fields. |
+| Both tables are written to temporary files in the run directory and renamed into place only after both are complete. On failure, earlier tables are renamed to `.stale`, `.stale.2` and so on. | A stub test runs a success, an engine failure, a second success and a validation failure: earlier tables are retired unchanged, no new `.stale` file appears after a success, older `.stale` copies are kept, and no temporary file remains. A master-script test retires an earlier table when preprocessing fails. |
+
+Twenty-three regression tests passed with `CHROMDET_ENGINE` set. Wrapper tests
+were checked against deliberately broken copies of `S3det_interface.pl`. With the
+H1–H4 parser removed, all six H1, H3 and H4 cases failed. Disabling the number
+checks failed the `nan` and text coordinate cases and the failed-rerun test, which
+uses an invalid coordinate; `inf` and out-of-range variances were still caught by
+the range check. Disabling the group checks failed only the two group cases, and
+disabling stale renaming failed only the failed-rerun test.
+
+Open issue found during this work: the engine's per-axis variance lines, and the
+`PC` headers derived from them, report cumulative rather than per-axis percentages
+(for example, `PC1 (58.8%)`, `PC2 (99.7%)`). This is not changed here.
