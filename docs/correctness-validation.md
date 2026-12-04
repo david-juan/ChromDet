@@ -114,4 +114,32 @@ disabling stale renaming failed only the failed-rerun test.
 
 Open issue found during this work: the engine's per-axis variance lines, and the
 `PC` headers derived from them, report cumulative rather than per-axis percentages
-(for example, `PC1 (58.8%)`, `PC2 (99.7%)`). This is not changed here.
+(for example, `PC1 (58.8%)`, `PC2 (99.7%)`). It is corrected in the next section.
+
+## Per-axis variance labels (December 4, 2026)
+
+The engine printed each selected axis's "percentage of variance explained" as a
+running total over axes 1 to *k*. The chromatin-space headers inherited it. On the
+nine-sample regression fixture run with `-x 3`, the previous engine labeled the
+axes 89.96%, 98.55% and 98.99%; the corrected engine prints 89.96%, 8.59% and
+0.44%, which add up to the reported 98.99% for the selected axes. Tables produced
+before this change carry running totals in their `PC` headers.
+
+| Correction | Independent check |
+| --- | --- |
+| Both engine branches print each axis's own share. The supervised listing of unselected axes stops at the last available axis instead of assuming ten. | Real-engine test, unsupervised and supervised: shares never increase from one axis to the next and add up to the reported total (100% when every axis is listed). The previous engine fails this test. |
+| `S3det_interface.pl` stops when the selected per-axis shares do not add up to the reported total for the selected axes (tolerance 0.001 × (number of selected axes + 1) percentage points). | Stub test: shares of 60% and 40% are published as `PC1 (60%)` and `PC2 (40%)`; running values of 60% and 100% are rejected. The previous wrapper accepted them. |
+
+Twenty-five regression tests passed with `CHROMDET_ENGINE` set.
+
+What the percentages measure (observation, not changed): each share is a fraction
+of the summed adjusted inertia of the retained axes. The adjustment
+(`S3det_v2.4.h:804`) subtracts `1/number_of_positions` in integer arithmetic, which
+is 0 for alignments longer than one column, so it reduces to (Q/(Q - 1))^2 times the
+squared principal inertia. Axes are retained when the square root of their
+principal inertia is at least 1/Q, whereas the Benzecri and Greenacre rule keeps
+inertias above 1/Q. Their numerical effect has not been quantified. Although 1/Q
+is small for large alignments, relative effects can remain substantial for weak
+axes near the threshold, and the retention rule can affect the normalization
+denominator. These methodological corrections are kept separate from this
+reporting fix.

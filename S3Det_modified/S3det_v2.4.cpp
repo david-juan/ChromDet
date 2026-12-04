@@ -858,13 +858,13 @@ if(Functional_study=='U'){
 		cout << "\t" << "Number of axes selected: " << Number_of_axes <<endl;
 			cout << "\t" << "Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 		for(int i=1;i<=Number_of_axes;i++){
-			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  <<  "  (selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-i,D_percentage_accumulated.Ncols()+1-i))*100 << " %" << endl;
+			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  <<  "  (selected): " << (D_percentage(D_percentage.Ncols()+1-i,D_percentage.Ncols()+1-i))*100 << " %" << endl;
 		}		
 	}
 	fs << "UI: Number of axes selected: " << Number_of_axes <<endl;
 	fs << "UI: Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 	for(int i=1;i<=Number_of_axes;i++){
-		fs << "UI: Percentage of variance explained by the axis "<<  i   <<  "  (selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-i,D_percentage_accumulated.Ncols()+1-i))*100 << " %" << endl;
+		fs << "UI: Percentage of variance explained by the axis "<<  i   <<  "  (selected): " << (D_percentage(D_percentage.Ncols()+1-i,D_percentage.Ncols()+1-i))*100 << " %" << endl;
 	}		
 
 	//if(Verbose=="YES"){
@@ -1289,10 +1289,10 @@ if(Functional_study=='S')
 		cout << "\t" << "Number of axes selected: " << Number_of_axes <<endl;
 		cout << "\t" << "Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 		for(int i=0;i<Number_of_axes;i++){
-			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()-i,D_percentage_accumulated.Ncols()-i))*100 << " %" << endl;
+			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (selected): " << (D_percentage(D_percentage.Ncols()-i,D_percentage.Ncols()-i))*100 << " %" << endl;
 		}		
-		for(int i=Number_of_axes;i<10;i++){
-			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (not selected): " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()-i,D_percentage_accumulated.Ncols()-i))*100 << " %" << endl;
+		for(int i=Number_of_axes;i<10 && i<D_percentage.Ncols();i++){
+			cout << "\t\t" << "Percentage of variance explained by the axis "<<  i  + 1 <<  "  (not selected): " << (D_percentage(D_percentage.Ncols()-i,D_percentage.Ncols()-i))*100 << " %" << endl;
 		}	
 	}
 } //NOTICE: Tambi\E9n se puede optar aqu\ED por restringir el numero de ejes

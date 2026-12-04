@@ -173,7 +173,7 @@ my $index_columns = @bed_file_lines - 1;
 
 # Parse the whole engine output, then validate it before writing any table:
 # a failed, partial or inconsistent analysis must never yield result files.
-my (%coords, %marker, @removed, $similarity, $initial_positions, $final_positions);
+my (%coords, %marker, @removed, $similarity, $initial_positions, $final_positions, $informative);
 open RESULTS_FILE, "$run_dir/$s3det_file" or die "I couldn't open $run_dir/$s3det_file\n";
 while(<RESULTS_FILE>)
 {
@@ -183,6 +183,7 @@ while(<RESULTS_FILE>)
 	elsif(/^UI: Final number of positions after removing gappy columns: (\d+)$/){$final_positions=$1;}
 	elsif(/^UI: Number of axes selected: (\d+)$/){$axes_number=$1;}
 	elsif(/^UI: Percentage of variance explained by the axis (\d+)  \(selected\): (\S+) %/){$variance{$1}=$2;}
+	elsif(/^UI: Percentage of initial variance considered informative: (\S+) %/){$informative=$1;}
 	elsif(/^UI: Number of outliers: \(<(\d+)%/){$similarity=$1;}
 	elsif(/^OUT: (.+)$/){push @removed, $1;}
 	elsif(/^(SC|GD|PR): (YES|NO)$/){$marker{$1}=$2;}
@@ -225,6 +226,13 @@ for my $axis (1..$axes_number)
 	die "S3det reported an invalid variance for axis $axis: $variance{$axis}\n"
 		unless is_finite_number($variance{$axis}) && $variance{$axis} >= 0 && $variance{$axis} <= 100;
 }
+# Per-axis percentages must add up to the reported total for the selected axes; running (cumulative)
+# values, as older engines printed, would not. The engine prints six significant digits.
+die "S3det output lacks the variance of the selected axes\n" unless is_finite_number($informative);
+my $variance_sum = 0;
+$variance_sum += $variance{$_} for 1..$axes_number;
+die "S3det per-axis variances sum to $variance_sum%, not the reported total of $informative%\n"
+	if abs($variance_sum - $informative) > 0.001 * ($axes_number + 1);
 
 # The analyzed samples must be exactly the samples of the index file, each with valid coordinates.
 my %expected = map { $_ => 1 } @bed_samples;

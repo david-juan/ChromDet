@@ -7,6 +7,7 @@ import concurrent.futures
 import math
 import os
 import random
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -142,6 +143,7 @@ class FailureAndParserTests(ScratchTest):
                 'UI: Final number of positions after removing gappy columns: 1\n'
                 'SeqCoord:\ts1\t0.1\nSeqCoord:\ts2\t0.2\n'
                 'UI: Number of axes selected: 1\n'
+                'UI: Percentage of initial variance considered informative: 90 %\n'
                 'UI: Percentage of variance explained by the axis 1  (selected): 90 %\n'
                 'SC: YES\nUI: Number of groups selected: 2\nCL: s1\t2\nCL: s2\t1\n'
                 'GD: YES\nPR: YES\nRE: 1 x x x 1_vs_2\n')
@@ -227,6 +229,28 @@ open my $r, '<', 'report.txt' or die $!; print {{$f}} <$r>; exit {exit_status};
                 result = self.interface(report, index)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNoTablesOrTemporaries()
+
+    def test_variances_must_be_per_axis(self):
+        two_axes = (self.COMPLETE
+                    .replace('SeqCoord:\ts1\t0.1\nSeqCoord:\ts2\t0.2\n',
+                             'SeqCoord:\ts1\t0.1\t0.3\nSeqCoord:\ts2\t0.2\t0.4\n')
+                    .replace('axes selected: 1', 'axes selected: 2')
+                    .replace('considered informative: 90 %', 'considered informative: 100 %')
+                    .replace('axis 1  (selected): 90 %\n',
+                             'axis 1  (selected): 60 %\n'
+                             'UI: Percentage of variance explained by the axis 2  (selected): {second} %\n'))
+        base = self.directory
+        self.directory = base / 'per_axis'
+        self.directory.mkdir()
+        result = self.interface(two_axes.format(second=40))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table('input_chromatin_space.tsv')[0], ['#Sample', 'PC1 (60%)', 'PC2 (40%)', 'Cluster'])
+        self.directory = base / 'cumulative'
+        self.directory.mkdir()
+        result = self.interface(two_axes.format(second=100))   # 60 % and 100 %: a running sum
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('sum to', result.stderr)
+        self.assertNoTablesOrTemporaries()
 
     def test_failed_rerun_retires_earlier_tables(self):
         # Earlier tables must not look like results of a failed rerun; they are renamed, never deleted.
@@ -456,6 +480,51 @@ class EngineIntegrationTests(ScratchTest):
         result = self.engine(three, '-x', '2')
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('Number of groups selected: 3', result.stdout)
+
+    @staticmethod
+    def unequal_groups():
+        # Nine samples in three groups: A splits from B+C twice as often as C from A+B; a quarter
+        # of the columns are noise, so more than two axes are available.
+        rng = random.Random(7)
+        columns = []
+        for p in range(160):
+            if p % 4 in (0, 1):
+                columns.append('KKKVVVVVV')
+            elif p % 4 == 2:
+                columns.append('KKKKKKVVV')
+            else:
+                columns.append(''.join(rng.choice('KV') for _ in range(9)))
+        return [(f's{i}', ''.join(c[i] for c in columns)) for i in range(9)]
+
+    def assertPerAxis(self, values, total=None):
+        self.assertGreaterEqual(len(values), 3, values)
+        for earlier, later in zip(values, values[1:]):
+            self.assertGreaterEqual(earlier + 1e-4, later, values)    # never a running sum
+        if total is not None:
+            self.assertAlmostEqual(sum(values), total, delta=0.001 * len(values), msg=values)
+
+    def test_variance_lines_are_per_axis(self):
+        sequences = self.unequal_groups()
+        result = self.engine(sequences, '-x', '3')                     # unsupervised branch
+        self.assertEqual(result.returncode, 0, result.stdout)
+        report = (self.directory / 'probe.s3').read_text()
+        values = [float(v) for v in re.findall(r'^UI: Percentage of variance explained by the axis \d+  '
+                                               r'\(selected\): (\S+) %', report, re.M)]
+        total = float(re.search(r'^UI: Percentage of initial variance considered informative: (\S+) %',
+                                report, re.M).group(1))
+        self.assertPerAxis(values, total)
+        self.assertLess(total, 100)
+        # Supervised branch: fewer than ten axes are available here, which the listing used to overrun.
+        groups = self.directory / 'groups.func'
+        groups.write_text('A\tB\tC\n' + ''.join(
+            f'{name}\t' + '\t'.join('1' if i // 3 == g else '0' for g in range(3)) + '\n'
+            for i, (name, _) in enumerate(sequences)))
+        result = self.engine(sequences, '-f', groups)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        listed = [float(v) for v in re.findall(r'Percentage of variance explained by the axis \d+  '
+                                               r'\((?:not )?selected\): (\S+) %', result.stdout)]
+        self.assertPerAxis(listed)
+        self.assertAlmostEqual(sum(listed), 100, delta=0.001 * len(listed))
 
     def test_engine_outlier_removal_stops_the_interface(self):
         # H3 with the real engine: one sample shares no state with any other sample.

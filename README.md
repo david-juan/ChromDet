@@ -120,6 +120,10 @@ for results of the failed run. `run_S3det_analysis.pl` does the same when
 preprocessing fails. The raw S3det output (`.s3`) and the preprocessing files are
 still written directly and can come from a failed run.
 
+Chromatin-space headers give each axis's own share of the retained inertia, for
+example `PC2 (8.6%)`. Tables produced before this correction show running totals
+over axes 1 to *k* instead.
+
 A fixed number of axes can be supplied with `-f "-x N"` (`run_S3det_analysis.pl`)
 or `-c "-x N"` (`S3det_interface.pl`); choosing it is an analytical decision.
 
