@@ -294,16 +294,63 @@ The regression suite passes: 31 tests. `make asan` builds a sanitizer engine in
 `build/asan/` (engine source instrumented, bundled dependencies not), and `make
 check-asan` runs the suite against it with leak detection off.
 
-Additional finding, not fixed here. The sanitizer also reports a pre-existing
-out-of-bounds read in residue selection (`S3det_v2.4.cpp:1411`, line 1407 before
-this change): when a cluster's selected residue count, floor(elements x the `-r`
-percentage), is 0, the tie-extension loop compares `elements_array[-1]` with the first
-element, so whether any residue is selected for that cluster depends on memory outside
-the array. At the default `-r 10` this happens for clusters with fewer than ten
-elements, as in small inputs. It makes `make check-asan` fail in one test
-(`test_variance_lines_are_per_axis`); a recover-mode sanitizer run over the whole suite
-found no other error site. The new test passes `-r 100` so that a sanitizer build
-checks the cluster-coordinate bound alone.
+Additional finding, corrected separately (next section). With this change alone, the
+sanitizer still reports a pre-existing out-of-bounds read in residue selection
+(`S3det_v2.4.cpp:1411`, line 1407 before this change), which makes `make check-asan`
+fail in one test (`test_variance_lines_are_per_axis`). A recover-mode sanitizer run over
+the whole suite found it as the one remaining error site in the exercised cases; that
+run does not establish that no other error exists. The new test passes `-r 100` so
+that a sanitizer build checks the cluster-coordinate bound alone.
 
 Remaining limits: sanitizer runs used Apple clang on macOS only; Linux was not
 tested for this change; leak detection was off.
+
+## Residue selection when the selected count is zero (branch `fix-cluscoord-bounds`, December 4, 2026)
+
+For each cluster (and combination of clusters), the engine ranks the residues (positions
+with a state) assigned to it by distance, equal distances sharing a rank, selects the
+first floor(elements x r/100), where r is the `-r` percentage (default 10), and then
+adds every element tied with the last selected one. When that count is 0, as for any
+cluster with fewer than ten elements at the default, the tie loop compared
+`elements_array[-1]`, read before the array, with the first element (AddressSanitizer:
+heap-buffer-overflow read at `S3det_v2.4.cpp:1411`). Whether that cluster selected its
+top-ranked tie group or nothing then depended on memory outside the array.
+
+Intended behavior. The published definition (Rausell et al. 2010, supporting
+information B.9) takes the best-ranked fraction of each cluster's positions and extends
+it to all positions tied with the last one, so ties are only ever extended at a cutoff.
+Under the implemented count, a count of 0 has no cutoff, so the selection is empty; the
+fix applies exactly that and does not force a residue. The same section rounds the count
+up ("rounded to the higher integer"), whereas the implementation rounds down; only
+rounding down produces a count of 0 for a non-empty cluster. Changing the rounding can
+alter residue selections and CDRs when the fractional count is noninteger; ties may
+leave some selections unchanged. It is left to the methods proposal.
+
+Consequence for CDRs. A position is predicted only if every cluster of at least `-m`
+sequences (default 3) has a selected residue there. If such a cluster selects nothing,
+no CDR is predicted; small inputs at the default `-r 10` therefore report none. In the
+nine-sample example every cluster and combination has at least 87,199 elements (count
+at least 8,719), in both the automatic and the `-x 2` run, so the zero case does not
+arise there. On the predecessor build, the zero cases selected nothing in all 10 runs
+tried on macOS: the value read happened not to equal rank 1, so no change in CDRs was
+observed, but the outcome was undefined.
+
+Evidence. A new test uses two eight-sample designs whose duplicated columns create exact
+ties, and states each cluster's full ranking, the selected residues and the predicted
+CDRs with their average ranks, for counts of 0, 1, 2, 3, 4 and 6, with and without ties at
+the cutoff (for example, a count of 2 that a tie extends to 3, and a count of 1 that ties
+extend to 3). Before the fix, the sanitizer build fails both zero-count cases at line
+1411, while the plain build passes them by chance; after the fix both pass. In the six
+cases with a count of at least 1, the predecessor gives the same selections and CDRs.
+Each targeted regression (this one and the cluster-coordinate test) passed 20
+consecutive sanitizer runs without retries. Separately, the full suite passes as built
+(`make check`, 32 tests) and against the sanitizer build (`make check-asan`, 32 tests,
+one run each, no retries), and a recover-mode sanitizer run over the whole suite reported
+no error in the exercised cases; it does not establish that no other error exists.
+
+Remaining limits: only the engine's own source is instrumented; the bundled Newmat,
+Cluster and Boost.Regex libraries and the subset routines are not. Leak detection was
+off. Sanitizer runs used Apple clang on macOS only, and Linux was not tested. Not
+changed here: when gap states (`#`) precede selected residues, the per-position ranks
+are read from the full ranking (`elements_array[k]`) rather than from the selection;
+ChromDet inputs contain no gap state, but gapped protein alignments may.

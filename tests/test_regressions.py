@@ -505,9 +505,9 @@ class EngineIntegrationTests(ScratchTest):
         # min(10, axes) values, and each must equal its cluster's mean sample coordinate divided by
         # sqrt(lambda) on that axis; lambda = (Q-1)/Q * sqrt(mean squared sample coordinate) in this
         # (legacy Greenacre) analysis. Cluster names list their groups (Cluster_1_3_ is the union of 1 and 3).
-        # -r 100 keeps residue selection off a separate, still unfixed out-of-bounds read (elements_array[j-1]
-        # with j = 0 when a cluster's selected residue count rounds down to 0), so that a sanitizer build
-        # checks this bound alone; -r affects only residue selection, not any coordinate.
+        # -r 100 keeps residue selection away from the zero-count case (a separate out-of-bounds read, fixed and
+        # tested in test_residue_selection_counts_and_ties_at_the_cutoff), so that this test checks the cluster
+        # bound alone; -r affects only residue selection, not any coordinate.
         def by_columns(columns):
             return [(f's{i}', ''.join(c[i] for c in columns)) for i in range(len(columns[0]))]
         rng = random.Random(3)
@@ -545,6 +545,76 @@ class EngineIntegrationTests(ScratchTest):
                         scale = max(abs(v[a]) for v in samples.values()) / lam[a] ** 0.5
                         expected = sum(v[a] for v in inside) / len(inside) / lam[a] ** 0.5
                         self.assertAlmostEqual(values[a], expected, delta=1e-4 * abs(expected) + 1e-5 * scale)
+
+    def test_residue_selection_counts_and_ties_at_the_cutoff(self):
+        # Residue selection per cluster (SDP step): elements are ranked by distance to the cluster (equal
+        # distances share a rank); the first floor(elements x r/100) are selected, then every element tied with
+        # the last selected one (ties at the cutoff). When that count is 0, nothing is selected: there is no
+        # cutoff, so there is no tie to extend. The engine used to compare elements_array[-1] with the first
+        # element in that case, an out-of-bounds read whose outcome depended on memory outside the array
+        # (heap-buffer-overflow under `make check-asan`). An SDP needs a selected residue in both clusters and an
+        # average rank <= 10. Two groups of four samples (A = s0-s3, B = s4-s7); duplicated columns give exact
+        # ties. Rankings, selections and SDPs below were derived by hand from these rules.
+        designs = {
+            'graded8': ['KKKKVVVV'] * 3 + ['KKKVVVVV'] * 2 + ['KKKKKVVV'] * 2 + ['KKVVVVVV'] + ['KKKKKKVV'] + ['KVKVKVKV'],
+            'graded8c': ['KKKKVVVV'] + ['KKKVVVVV'] * 2 + ['KKKKKVVV'] * 2 + ['KKVVVVVV'] + ['KKKKKKVV'] + ['KVKVKVKV'],
+        }
+        rankings = {   # rank -> elements (position and state) of each cluster's full ranking
+            'graded8': {'A': {1: {'1K', '2K', '3K'}, 2: {'4K', '5K'}, 3: {'8K'}, 4: {'6K', '7K'}},
+                        'B': {1: {'1V', '2V', '3V'}, 2: {'6V', '7V'}, 3: {'9V'}, 4: {'4V', '5V'}}},
+            'graded8c': {'A': {1: {'1K'}, 2: {'4K', '5K'}, 3: {'2K', '3K'}, 4: {'6K'}},
+                         'B': {1: {'1V'}, 2: {'2V', '3V'}, 3: {'4V', '5V'}, 4: {'7V'}}},
+        }
+        cases = [  # design, r, count = floor(elements x r/100), selected in A, selected in B, SDPs {position: average rank}
+            ('graded8', 10, 0, set(), set(), {}),                                              # zero: nothing
+            ('graded8', 20, 1, {'1K', '2K', '3K'}, {'1V', '2V', '3V'}, {1: 1, 2: 1, 3: 1}),   # one, ties added
+            ('graded8', 50, 4, {'1K', '2K', '3K', '4K', '5K'}, {'1V', '2V', '3V', '6V', '7V'}, {1: 1, 2: 1, 3: 1}),
+            ('graded8', 75, 6, {'1K', '2K', '3K', '4K', '5K', '8K'}, {'1V', '2V', '3V', '6V', '7V', '9V'},
+             {1: 1, 2: 1, 3: 1}),                                                              # several, no tie
+            ('graded8c', 10, 0, set(), set(), {}),                                             # zero: nothing
+            ('graded8c', 20, 1, {'1K'}, {'1V'}, {1: 1}),                                       # exactly one
+            ('graded8c', 40, 2, {'1K', '4K', '5K'}, {'1V', '2V', '3V'}, {1: 1}),               # two, tie added
+            ('graded8c', 50, 3, {'1K', '4K', '5K'}, {'1V', '2V', '3V'}, {1: 1}),               # three, no tie
+        ]
+        for design, r, count, want_a, want_b, want_sdps in cases:
+            with self.subTest(design=design, r=r):
+                columns = designs[design]
+                sequences = [(f's{i}', ''.join(c[i] for c in columns)) for i in range(8)]
+                result = self.engine(sequences, '-v', '-x', '1', '-s', '0', '-r', str(r))
+                self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-3000:])
+                self.assertNotIn('AddressSanitizer', result.stderr)
+                lines = (self.directory / 'probe.s3').read_text().splitlines()
+                member = {l[4:].split('\t')[0]: l.split('\t')[1] for l in lines if l.startswith('CL: ')}
+                self.assertEqual({member[f's{i}'] for i in range(4)}, {member['s0']})       # A is one cluster
+                names = {'A': f"Cluster_{member['s0']}", 'B': f"Cluster_{member['s4']}"}
+                ranked, totals = {}, {}
+                for k, l in enumerate(lines):
+                    if l.startswith('Cluster_name\t'):
+                        name = lines[k + 1].split('\t')[0]
+                        rows = []
+                        for row in lines[k + 3:]:
+                            if not row[:1].isdigit():
+                                break
+                            rows.append(row.split('\t'))
+                        ranked[name] = {}
+                        for rank, position, state, _ in rows:
+                            ranked[name].setdefault(int(rank), set()).add(position + state)
+                selected = {n: set() for n in names.values()}
+                for l in lines:
+                    f = l.split('\t')
+                    if l.startswith('RCS: Cluster_') and not l.startswith('RCS: Cluster_name'):
+                        totals[f[0][5:]] = (int(f[2]), int(f[3]))
+                    if l.startswith('RCL: Cluster_') and not l.startswith('RCL: Cluster_name'):
+                        selected[f[0][5:]].add(f[2] + f[3])
+                sdps = {int(l[4:].split('\t')[0]): float(l.split('\t')[1]) for l in lines if l.startswith('RE: ')}
+                for side, want in (('A', want_a), ('B', want_b)):
+                    elements = sum(len(v) for v in rankings[design][side].values())
+                    self.assertEqual(ranked[names[side]], rankings[design][side])
+                    self.assertEqual(elements * r // 100, count)
+                    self.assertEqual(totals[names[side]], (elements, len(want)))
+                    self.assertEqual(selected[names[side]], want)
+                self.assertEqual(sdps, want_sdps)
+                self.assertIn('PR: ' + ('YES' if want_sdps else 'NO'), lines)
 
     def test_engine_runs_from_any_directory_and_read_only_install(self):
         # conf.h and the R script are found beside the executable, also through a symbolic link;

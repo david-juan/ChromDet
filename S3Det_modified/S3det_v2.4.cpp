@@ -1406,7 +1406,11 @@ for(int i=0; i<function_information.size()-1;i++){
 			elements_array_selected_dist.push_back(function_information[i].elements_array[j].distance);
 		}
 	}
-	if(next<function_information[i].elements.size()) {
+	// Ties at the cutoff: the elements ranked equal to the last selected one are added. When nothing was selected
+	// (mysize, rounded down, is 0) there is no cutoff and nothing is added; the loop used to compare
+	// elements_array[-1], read before the array, with the first element. (SI B.9 of Rausell et al. 2010 rounds the
+	// count up rather than down; that difference is a methods question and is not changed here.)
+	if(!elements_array_selected.empty() && next<function_information[i].elements.size()) {
 		for(int j=next;j<function_information[i].elements.size();j++) {
 			if(function_information[i].elements_array[j-1].rank==function_information[i].elements_array[j].rank){
 				if(function_information[i].elements_array[j].aminoacid_1st!=gap){
