@@ -75,3 +75,37 @@ ChromDet has been tested on UNIX/Linux and MacOS systems.
 
 Automatic identification of informative regions with epigenomic changes associated to hematopoiesis 
 Enrique Carrillo de Santa Pau, David Juan, Vera Pancaldi, Felipe Were, Jose Ignacio Martin-Subero, Daniel Rico, Alfonso Valencia bioRxiv 082917; doi: https://doi.org/10.1101/082917
+
+## Correctness checks
+
+Run the focused regression suite from the repository root:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+To include the complete synthetic nine-sample pipeline test, point to a directory
+containing the built engine, its `conf.h`, and `S3det_Wilcoxon_test.R`:
+
+```sh
+CHROMDET_ENGINE="$PWD/S3Det_modified" python3 -m unittest discover -s tests -v
+```
+
+The tests require Perl, bedtools, R/Rscript, and a C++ compiler. Tests needing an
+unavailable external tool are explicitly skipped. Fixtures and compiled test
+programs are created in temporary directories; the example data are not changed.
+
+The corrected preprocessing preserves BED half-open endpoints, keeps the last
+informative region, merges only adjacent intervals, and honors `-h F`. Failed
+external commands now stop the analysis with a nonzero exit status. The Wilcoxon
+step retains all samples and isolates its temporary files between concurrent runs.
+R is resolved from `PATH` by default; `S3Det_modified/conf.h` can specify an absolute
+R executable path.
+
+CDR tables now contain `#Chr`, `Start`, `End`, `ClustersSplit`, followed by one
+column per sample containing its collapsed chromatin state. This corrects the
+previous header/data mismatch; downstream readers of the old malformed layout
+must be updated.
+
+See [validation notes](docs/correctness-validation.md) for the checked cases,
+build procedure, and remaining limitations.

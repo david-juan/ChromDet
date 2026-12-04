@@ -4,6 +4,8 @@
 
 use Getopt::Long;
 use Pod::Usage;
+use Cwd qw(abs_path getcwd);
+use Text::ParseWords qw(shellwords);
 
 =head1 NAME
 
@@ -77,12 +79,15 @@ GetOptions (
 
 pod2usage( -verbose => 2 ) if $opt_help || !$run_dir;
 
-$s3det_path=~ s/\s/\\\ /ig;
-$run_dir=~ s/\s/\\\ /ig;
-$fasta_file=~ s/\s/\\\ /ig;
-$index_file=~ s/\s/\\\ /ig;
-$out_pre=~ s/\s/\\\ /ig;
-if($pre_s3det_opts){$s3det_opts.=" $pre_s3det_opts";}
+$run_dir = abs_path($run_dir) or die "Cannot resolve run directory\n";
+if (!$s3det_path) {
+    for my $dir (split /:/, $ENV{PATH}) {
+        if (-x "$dir/S3det_v2.4.exe") { $s3det_path = $dir; last; }
+    }
+    die "S3det_v2.4.exe was not found in PATH; supply -s\n" unless $s3det_path;
+}
+$s3det_path = abs_path($s3det_path) or die "Cannot resolve S3det directory\n";
+my @s3det_options = ('-v', defined $pre_s3det_opts ? shellwords($pre_s3det_opts) : ());
 
 if(!$fasta_file || !$index_file)
 {
@@ -112,7 +117,11 @@ if($fasta_file && $index_file)
 		$s3det_file=$out_pre.".s3";
 	}
 	if($verbose){print STDERR "RUNNING - Step 1: Running $s3det_path/S3det_v2.4.exe -i $run_dir/$fasta_file -o $run_dir/$s3det_file $s3det_opts\n";}
-	if(!system "cd $s3det_path;./S3det_v2.4.exe -i $run_dir/$fasta_file -o $run_dir/$s3det_file $s3det_opts")
+	my $original_dir = getcwd();
+    chdir $s3det_path or die "Cannot enter S3det directory: $!\n";
+    my $status = system('./S3det_v2.4.exe', '-i', "$run_dir/$fasta_file", '-o', "$run_dir/$s3det_file", @s3det_options);
+    chdir $original_dir or die "Cannot restore working directory: $!\n";
+    if($status == 0)
 	{
 	
 		if($verbose){print STDERR "RUNNING - Step 2: Extracting S3det results\n";}
@@ -197,18 +206,17 @@ if($fasta_file && $index_file)
 		
 		open CDRS_OUT, ">$run_dir/$out_CDRs" or die "I couldn't open $run_dir/$out_CDRs\n";
 
-		print CDRS_OUT "#Chr\tStart\tEnd\tClustersSplit\t@out_samples\n";
+		print CDRS_OUT join("\t", "#Chr", "Start", "End", "ClustersSplit", @out_samples), "\n";
 		@CDRs=sort{$a<=>$b}keys(%CDR_split);
 		foreach $line(@CDRs)
 		{
-			$out_bed_line=$bed_file_lines[$line];
-			@tr=split/\t/,$out_bed_line;
-			$"="\t";
-			print CDRS_OUT "@tr[0..$#tr-1]";
-			@tr2=split/\|/,$tr[$#tr];
-			@tr2=@tr2[@idx_out_samples];
-			$"="|";
-			print CDRS_OUT "\t$CDR_split{$line}\t@tr2\n";
+            die "Invalid CDR position $line\n" unless $line >= 1 && $line < @bed_file_lines;
+            $out_bed_line=$bed_file_lines[$line];
+            @tr=split/\t/,$out_bed_line;
+            @tr2=split/\|/,$tr[3];
+            die "CDR sample count mismatch\n" unless @tr2 == @bed_samples;
+            @tr2=@tr2[@idx_out_samples];
+            print CDRS_OUT join("\t", @tr[0..2], $CDR_split{$line}, @tr2), "\n";
 		}
 		close CDRS_OUT;
 		

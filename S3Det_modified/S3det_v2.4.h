@@ -1,4 +1,7 @@
 //General
+#include <unistd.h>
+#include <sstream>
+#include <limits>
 #include "./boost_1_64_0/boost/regex.hpp" //Necessary for the BOOST_REGEX LIBRARY - C Library dealing with Regular Expressions
 extern "C"{
 #include "./cluster-1.49/src/cluster.h"
@@ -938,72 +941,95 @@ void loading_supervised_function_coding(
 
 //**************************************************************************************************************************************
 
-double* Wilcoxon_pvalues;
+// Quote a literal path for the POSIX shell used to redirect R's input/output.
+static string wilcoxon_shell_quote(const string &value) {
+    string result = "'";
+    for (size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '\'') result += "'\\''";
+        else result += value[i];
+    }
+    return result + "'";
+}
+
+// Each invocation owns its files, including on early return after an R failure.
+struct Wilcoxon_workspace {
+    string directory;
+    ~Wilcoxon_workspace() {
+        if (directory.empty()) return;
+        remove((directory + "/tmp_Wilcoxon_test_input.txt").c_str());
+        remove((directory + "/tmp_Wilcoxon_test_output.txt").c_str());
+        remove((directory + "/R_stdout").c_str());
+        rmdir(directory.c_str());
+    }
+};
+
 void Wilcoxon_test(
-	string order,
-	Matrix Row_Coordinates_principal_indirect,
-	string tmp_directory,
-	string exec_directory,
-	double* & Wilcoxon_pvalues,
-	int Maximum_number_of_axes,
-	int & error_couldnt_open
+    string order,
+    Matrix Row_Coordinates_principal_indirect,
+    string tmp_directory,
+    string exec_directory,
+    double* & Wilcoxon_pvalues,
+    int Maximum_number_of_axes,
+    int & error_couldnt_open
 )
 {
-	Wilcoxon_pvalues=new double [Maximum_number_of_axes-1];
-	string tmp_infile_string=tmp_directory;tmp_infile_string+="tmp_Wilcoxon_test_input.txt";
-	const char* tmp_infile_const_char=tmp_infile_string.c_str();
-	ofstream tmp1(tmp_infile_const_char);
-	
-	double squared_dist[Row_Coordinates_principal_indirect.Nrows()][Maximum_number_of_axes];
-	int nc=Row_Coordinates_principal_indirect.Ncols()-1;
-	for (int i=0;i<Row_Coordinates_principal_indirect.Nrows();i++){
-		squared_dist[i][0]=pow(Row_Coordinates_principal_indirect[i][nc],2);
-		tmp1 << setprecision(10) << squared_dist[i][0] ;
-		for(int j=1;j<Maximum_number_of_axes;j++){
-			squared_dist[i][j]=squared_dist[i][j-1]+pow(Row_Coordinates_principal_indirect[i][nc-j],2);
-			tmp1 << "\t" << setprecision(10) << squared_dist[i][j];
-		}
-		tmp1 << endl;
-	}
-	tmp1.close();
-	
-	//i.e.:  system("/usr/local/lib64/R/bin/R --no-save </home/arausell/MCdet/Professional/C_trials_Wilcoxon_test.R");
-	order+=" --no-save <";order+=exec_directory;order+="S3det_Wilcoxon_test.R >";
-	order+=tmp_directory;order+="R_stdout ";
-	order+=tmp_directory;
-	const char* order_to_system=order.c_str();
-	system(order_to_system);
+    error_couldnt_open = 1;
+    Wilcoxon_pvalues = NULL;
+    if (Maximum_number_of_axes < 2 ||
+        Maximum_number_of_axes > Row_Coordinates_principal_indirect.Ncols() ||
+        Row_Coordinates_principal_indirect.Nrows() < 2) return;
 
-	string tmp_outfile_string=tmp_directory;tmp_outfile_string+="tmp_Wilcoxon_test_output.txt";
-	const char* tmp_outfile_const_char=tmp_outfile_string.c_str();
-	
-	ifstream tmp2(tmp_outfile_const_char);
-	if(tmp2.fail()){error_couldnt_open=1;return;}else{error_couldnt_open=0;}
-	string line;
-	getline(tmp2,line,'\n');
-	int index=-1;
-	while (getline(tmp2,line,'\n')){	
-		index++;
-		vector<string> tokens;
-		Tokenize(line,tokens,"\t");
-		const char* caracter=tokens[1].c_str();
-		double numero=atof(caracter);
-		Wilcoxon_pvalues[index] = numero;
-	}
-	tmp2.close();
-	
-	order="rm ";order+=tmp_directory;order+="tmp_Wilcoxon_test_input.txt";
-	order_to_system=order.c_str();
-	system(order_to_system);
-	
-	order="rm ";order+=tmp_directory;order+="tmp_Wilcoxon_test_output.txt";
-	order_to_system=order.c_str();
-	system(order_to_system);
+    string pattern = tmp_directory + "/chromdet-wilcoxon-XXXXXX";
+    vector<char> buffer(pattern.begin(), pattern.end());
+    buffer.push_back('\0');
+    char *created = mkdtemp(&buffer[0]);
+    if (created == NULL) return;
+    Wilcoxon_workspace workspace;
+    workspace.directory = created;
+    string input = workspace.directory + "/tmp_Wilcoxon_test_input.txt";
+    ofstream tmp1(input.c_str());
+    if (!tmp1) return;
+    int nc = Row_Coordinates_principal_indirect.Ncols() - 1;
+    for (int i = 0; i < Row_Coordinates_principal_indirect.Nrows(); ++i) {
+        double squared_dist = 0;
+        for (int j = 0; j < Maximum_number_of_axes; ++j) {
+            squared_dist += pow(Row_Coordinates_principal_indirect[i][nc-j], 2);
+            if (j) tmp1 << "\t";
+            tmp1 << setprecision(10) << squared_dist;
+        }
+        tmp1 << "\n";
+    }
+    tmp1.close();
+    if (!tmp1) return;
 
-	order="rm ";order+=tmp_directory;order+="R_stdout";
-	order_to_system=order.c_str();
-	system(order_to_system);
+    string script = exec_directory + "/S3det_Wilcoxon_test.R";
+    string command = wilcoxon_shell_quote(order) + " --vanilla --slave --args " +
+        wilcoxon_shell_quote(workspace.directory) + " < " + wilcoxon_shell_quote(script) +
+        " > " + wilcoxon_shell_quote(workspace.directory + "/R_stdout") + " 2>&1";
+    if (system(command.c_str()) != 0) {
+        // Forward R's diagnostics before the invocation's private files are removed.
+        ifstream diagnostics((workspace.directory + "/R_stdout").c_str());
+        cerr << diagnostics.rdbuf();
+        return;
+    }
 
+    ifstream tmp2((workspace.directory + "/tmp_Wilcoxon_test_output.txt").c_str());
+    if (!tmp2) return;
+    vector<double> values;
+    string line;
+    while (getline(tmp2, line)) {
+        istringstream row(line);
+        double value;
+        string extra;
+        if (!(row >> value) || (row >> extra) ||
+            !std::isfinite(value) || value < 0 || value > 1) return;
+        values.push_back(value);
+        if (values.size() > static_cast<size_t>(Maximum_number_of_axes - 1)) return;
+    }
+    if (!tmp2.eof() || values.size() != static_cast<size_t>(Maximum_number_of_axes - 1)) return;
+    Wilcoxon_pvalues = new double[values.size()];
+    for (size_t i = 0; i < values.size(); ++i) Wilcoxon_pvalues[i] = values[i];
+    error_couldnt_open = 0;
 }
 //**************************************************************************************************************************************
 void kmeans(

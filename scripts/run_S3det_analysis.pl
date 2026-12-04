@@ -6,6 +6,7 @@ use Getopt::Long;
 use Pod::Usage;
 use strict;
 use Cwd 'abs_path';
+use FindBin qw($Bin);
 
 =head1 NAME
 
@@ -71,7 +72,7 @@ my (%working_mnemo_bed_files,%states,%cont_patterns,%all_states,%states2code,%st
 #$min_regions_pattern=10;
 $out_pre="samples";
 #$bedtools_path='';
-$s3det_path="./";
+$s3det_path="";
 $autosomal='T';
 # Get commandline arguments
 GetOptions (
@@ -93,38 +94,24 @@ GetOptions (
 pod2usage( -verbose => 2 ) if $opt_help || !$bed_dir;
 
 $autosomal=uc($autosomal);
-$pre_command = "./prepare_S3det_analysis.pl -d $bed_dir";
-if($beds_file){$pre_command .=" -a $beds_file";}
-if($collapses_file){$pre_command .=" -c $collapses_file";}
-if($min_states){$pre_command .=" -n $min_states";}
-if($min_samples_states){$pre_command .=" -m $min_samples_states";}
-if($min_regions_pattern){$pre_command .=" -r $min_regions_pattern";}
-if($out_pre){$pre_command .=" -o $out_pre";}
-if($bedtools_path){$pre_command .=" -b $bedtools_path";}
-if($autosomal != 'T'){$pre_command .=" -h $autosomal";}
-if($verbose){$pre_command .=" -v";}
+die "-h must be T or F\n" unless $autosomal eq 'T' || $autosomal eq 'F';
+my @prepare = ($^X, "$Bin/prepare_S3det_analysis.pl", '-d', $bed_dir);
+for my $option (['-a', $beds_file], ['-c', $collapses_file],
+                ['-n', $min_states], ['-m', $min_samples_states],
+                ['-r', $min_regions_pattern], ['-o', $out_pre],
+                ['-b', $bedtools_path], ['-h', $autosomal]) {
+    push @prepare, @$option if defined $option->[1];
+}
+push @prepare, '-v' if $verbose;
+print STDERR "Running @prepare\n" if $verbose;
+system(@prepare) == 0 or die "Preprocessing failed (status $?)\n";
 
-if($verbose){print STDERR "Running $pre_command\n";}
-system qq[$pre_command];
-
-$current_dir = abs_path();
-$current_dir =~ s/\s/\\\ /ig;
 $abs_bed_dir = abs_path($bed_dir);
-$abs_bed_dir =~ s/\s/\\\ /ig;
-if($pre_s3det_opts)
-{
-	$run_command = qq [$current_dir/S3det_interface.pl -d $abs_bed_dir -f $out_pre\_collapsed_filtered.fa -x $out_pre\_collapsed_filtered.tab -s $s3det_path -c "$pre_s3det_opts"];
-}else
-{	
-	$run_command = qq [$current_dir/S3det_interface.pl -d $abs_bed_dir -f $out_pre\_collapsed_filtered.fa -x $out_pre\_collapsed_filtered.tab -s $s3det_path];
-}
-
-if($verbose)
-{
-	$run_command.= " -v";
-	print STDERR "\nRunning $run_command\n";
-}
-
-system "$run_command";
-
-
+my @run = ($^X, "$Bin/S3det_interface.pl", '-d', $abs_bed_dir,
+           '-f', "${out_pre}_collapsed_filtered.fa",
+           '-x', "${out_pre}_collapsed_filtered.tab");
+push @run, ('-s', $s3det_path) if length $s3det_path;
+push @run, ('-c', $pre_s3det_opts) if defined $pre_s3det_opts;
+push @run, '-v' if $verbose;
+print STDERR "Running @run\n" if $verbose;
+system(@run) == 0 or die "S3det analysis failed (status $?)\n";

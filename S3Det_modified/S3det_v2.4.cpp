@@ -545,6 +545,8 @@ eigen_descomposition(
 	Analysis
 );
 cout << "\t" << "Eigen decomposition finished" << "\n";
+// The requested axis budget cannot exceed the available sample coordinates.
+Maximum_number_of_axes = min(Maximum_number_of_axes, Row_Coordinates_principal_indirect.Ncols());
 if(Verbose=="YES"){
 /*	fs << "Row_Coordinates_principal_indirect: " << endl << setw(8) << setprecision(10) << Row_Coordinates_principal_indirect << "\n" << "\n";
 	//fs << "Row_Coordinates_standard: " << endl << setw(8) << setprecision(10) << Row_Coordinates_standard << "\n" << "\n";
@@ -555,28 +557,24 @@ if(Verbose=="YES"){
 	fs << "Axes\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\t10th" << endl;
 	for (int i=0; i<Row_Coordinates_principal_indirect.Nrows();i++){
 		fs << "SeqCoord:" << "\t" << protein_name_vector.at(i) << "\t";
-		//for (int j=Row_Coordinates_principal_indirect.Ncols()-1;j>Row_Coordinates_principal_indirect.Ncols()-1-2; j--){
-		for (int j=Row_Coordinates_principal_indirect.Ncols()-1;j>Row_Coordinates_principal_indirect.Ncols()-1-9; j--){
-			fs << Row_Coordinates_principal_indirect[i][j] << "\t";
-		}
-		fs << Row_Coordinates_principal_indirect[i][Row_Coordinates_principal_indirect.Ncols()-1-9] << endl;
-		//fs << Row_Coordinates_principal_indirect[i][Row_Coordinates_principal_indirect.Ncols()-1-2] << endl;
+        int axes_to_print = min(10, Row_Coordinates_principal_indirect.Ncols());
+        for (int axis = 0; axis < axes_to_print; ++axis) {
+            if (axis) fs << "\t";
+            fs << Row_Coordinates_principal_indirect[i][Row_Coordinates_principal_indirect.Ncols()-1-axis];
+        }
+        fs << endl;
 	}
 	fs << endl;
 	fs << "Residue_Coordinates: " << endl;
 	fs << "Axes\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\t10th" << endl;
 	for (int i=0; i<Column_Coordinates.Nrows();i++){
 		fs << "ResCoord:" << "\t" << position_aminoacid_vector.at(i) << "\t";
-		for (int j=Column_Coordinates.Ncols()-1;j>Column_Coordinates.Ncols()-1-9 && j>0; j--){
-			fs << Column_Coordinates[i][j] << "\t";
-		}
-		if(Column_Coordinates.Ncols()>8)
-		{
-			fs << Column_Coordinates[i][Column_Coordinates.Ncols()-1-9] << endl;
-		}else
-		{
-			fs << Column_Coordinates[i][0] << endl;
-		}
+        int axes_to_print = min(10, Column_Coordinates.Ncols());
+        for (int axis = 0; axis < axes_to_print; ++axis) {
+            if (axis) fs << "\t";
+            fs << Column_Coordinates[i][Column_Coordinates.Ncols()-1-axis];
+        }
+        fs << endl;
 	}
 	fs << endl;
 }
@@ -1322,8 +1320,7 @@ for(int i=0; i<function_information.size()-1;i++){
 	int mysize= int(floor(function_information[i].elements.size()*selected_pertentage_of_residues));
 	//int mysize=int(selected_pertentage_of_residues);
 	
-	char gap_char[1]; gap_char[1]='#';
-	string gap=gap_char;
+	string gap="#";
 	
 	vector<int> elements_array_selected;
 	vector<int> elements_array_selected_rank;

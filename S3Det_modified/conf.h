@@ -6,7 +6,7 @@
 	string exec_directory="./";
 //Path for calling R from the S3det program
 //	string order="/opt/R/R-2.13/lib64/R/bin/R";
-	string order="/usr/bin/R";
+	string order="R";
 
 
 //--------------------------------------------------------------------------------
