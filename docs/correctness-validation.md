@@ -210,14 +210,17 @@ Automatic axis selection kept one axis (53.2% of the retained inertia) and found
 two groups: the three germinal-center B-cell samples versus the six macrophage and
 CD34+ samples, with 26,555 CDRs. The Wilcoxon p-value for adding the second axis
 was 0.0157, just above the 0.01 cutoff. Recomputing the test in R from the printed
-sample coordinates reproduced all seven engine p-values. Dropping the first sample,
-as the code did before correction 7, gives 0.0052 for that test, which would have
-kept two axes. With two axes fixed (`-x 2`), the three cell types form three
+sample coordinates reproduced all seven engine p-values. Dropping the first sample
+in processing order (germinal_center_B_cells_S013AR), as the code did before
+correction 7, gives 0.0052 for that test, which would have kept two axes. With two
+axes fixed (`-x 2`), the three cell types form three
 clusters exactly (second axis 28.9%), with 65,090 CDRs.
 
 These results show that the automatic result is sensitive to the axis-selection
 rule at this sample size. They do not justify restoring the skipped-sample
-behavior: correction 7 remains, and no method change is made here.
+behavior: correction 7 remains, and no method change is made here. Commands,
+software versions, input and output hashes, sample order and assignments are recorded
+in [the run record](runs/2026-12-04-nine-sample-example.md).
 
 Open items:
 
