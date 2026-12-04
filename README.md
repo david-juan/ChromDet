@@ -112,6 +112,8 @@ The corrected preprocessing preserves BED half-open endpoints, keeps the last
 informative region, merges only adjacent intervals, and honors `-h F`. Failed
 external commands now stop the analysis with a nonzero exit status. The Wilcoxon
 step retains all samples and isolates its temporary files between concurrent runs.
+Concurrent analyses are not yet supported as a whole, because every run writes the
+engine's debug file `disjunctive.txt` into the engine directory.
 R is resolved from `PATH` by default; `S3Det_modified/conf.h` can specify an absolute
 R executable path.
 

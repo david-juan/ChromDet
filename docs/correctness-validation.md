@@ -167,3 +167,63 @@ nothing; `make check` passed all tests; `make clean` and `make distclean` worked
 
 The build remains unverified on Linux: the Docker daemon was not accessible from
 the review sandbox.
+
+## Engine performance and the full nine-sample run (December 4, 2026)
+
+Profiling with `sample` located two steps whose cost grew with the square of the
+alignment length. Both were replaced with single-pass versions that produce
+identical output:
+
+1. The indicator (disjunctive) matrix was assembled by appending one column at a
+   time, copying the whole matrix for every column. It is now allocated once.
+2. The verbose `RCM:` listing, which the wrapper always requests, rescanned and
+   re-parsed earlier columns for every alignment position. Positions with a column
+   are now recorded in one pass.
+
+On a synthetic 20,000-column fixture, engine time fell from 36.9 s to 1.1 s. This
+is an engine speedup on that fixture, not a whole-pipeline speedup: in the full run
+below, preprocessing takes most of the time. The indicator-matrix dump was
+byte-identical, and the 206,289-line report was identical apart from k-means hit
+counts, which are stochastic. A regression test requires a 40,000-column alignment
+to finish within 30 s; the corrected engine needs about 2 s and the previous engine
+exceeded the test's 60-second limit. One length and an absolute deadline detect the
+former slowdown but do not establish how runtime scales. In separate synthetic runs,
+engine time was 2.1 s at 80,000 columns, 5.0 s at 160,000 and 11.4 s at 320,000
+(2.4- and 2.3-fold per doubling), with peak memory of about 0.9 GiB at 320,000.
+
+**Full nine-sample example** (`run_S3det_analysis.pl` with the bundled collapse and
+annotation files) completed in 199 s on an arm64 Mac:
+
+| Stage | Time |
+| --- | --- |
+| Merging nine BED files at 200-bp resolution | 133 s |
+| Filtering uninformative regions (368,595 retained) | 54 s |
+| Writing the region table and alignment | 1 s |
+| S3det engine | 9 s |
+| Validating and writing the result tables | 1 s |
+
+The largest process used 777 MiB. The whole-genome pattern table
+(`samples_collapsed.tab`) occupies 788 MB, the raw S3det output 104 MB, and the
+engine's undocumented `disjunctive.txt` dump 22 MB in the engine directory.
+
+Automatic axis selection kept one axis (53.2% of the retained inertia) and found
+two groups: the three germinal-center B-cell samples versus the six macrophage and
+CD34+ samples, with 26,555 CDRs. The Wilcoxon p-value for adding the second axis
+was 0.0157, just above the 0.01 cutoff. Recomputing the test in R from the printed
+sample coordinates reproduced all seven engine p-values. Dropping the first sample,
+as the code did before correction 7, gives 0.0052 for that test, which would have
+kept two axes. With two axes fixed (`-x 2`), the three cell types form three
+clusters exactly (second axis 28.9%), with 65,090 CDRs.
+
+These results show that the automatic result is sensitive to the axis-selection
+rule at this sample size. They do not justify restoring the skipped-sample
+behavior: correction 7 remains, and no method change is made here.
+
+Open items:
+
+- Every run writes `disjunctive.txt` into the engine directory, so concurrent runs
+  overwrite each other's copy and read-only installations report an error.
+  Concurrent runs should not be considered supported until this is resolved.
+- The engine must run from the directory holding `conf.h` and
+  `S3det_Wilcoxon_test.R`.
+- The build has not been verified on Linux.

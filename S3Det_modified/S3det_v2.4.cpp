@@ -1442,20 +1442,18 @@ if(Verbose=="YES"){
 		fs << "    " << function_information[j].name;
 	}
 	fs << endl;
-	int mypointer=0;
+	// Positions that kept at least one indicator column, parsed once: rescanning the columns for
+	// every position (the pointer advanced by one per position) was quadratic in alignment length.
+	vector<char> position_kept(initial_number_of_positions+2,0);
+	for (int j=0; j<Column_Coordinates.Nrows();j++){
+		vector<string> tmp_aminoacid_position;
+		Tokenize(position_aminoacid_vector.at(j),tmp_aminoacid_position,"/");
+		int tmp_pos=atoi(tmp_aminoacid_position[0].c_str());
+		if(tmp_pos>=1 && tmp_pos<=initial_number_of_positions){position_kept[tmp_pos]=1;}
+	}
 	for (int i=0; i<initial_number_of_positions;i++){
 	  fs << "RCM: "  << i+1 << "\t";
-		int empty=0;
-		for (int j=mypointer; j<Column_Coordinates.Nrows();j++){
-			vector<string> tmp_aminoacid_position;
-			Tokenize(position_aminoacid_vector.at(j),tmp_aminoacid_position,"/");
-			int tmp_pos=atoi(tmp_aminoacid_position[0].c_str());
-			if(i+1==tmp_pos){
-				empty=1;
-				mypointer++;
-				break;
-			}
-		}
+		int empty=position_kept[i+1];
 		for (int j=0; j<number_of_functions-1;j++){
 			if(empty==1){
 				fs << setw(4) << setprecision(0) << (int)Position_rank_per_fingerprint[i][j];

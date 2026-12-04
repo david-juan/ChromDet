@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(os.environ.get('CHROMDET_ROOT', Path(__file__).resolve().parents[1]))
@@ -478,6 +479,20 @@ class EngineIntegrationTests(ScratchTest):
         engine = os.environ['CHROMDET_ENGINE']
         return run(Path(engine) / 'S3det_v2.4.exe', '-i', fasta, '-o', self.directory / 'probe.s3',
                    *options, cwd=engine, env=env)
+
+    def test_40k_column_alignment_meets_runtime_budget(self):
+        # 40,000 columns with -v, as the wrapper runs the engine, within an absolute 30-s budget.
+        # The previous engine needed 37 s for half this length; the corrected one needs about 2 s.
+        # One length and a deadline detect the former quadratic slowdown; they do not measure scaling.
+        rng = random.Random(0)
+        groups = (0, 0, 0, 1, 1, 1, 2, 2, 2)
+        columns = [['KVgij'[(g + p + rng.randint(0, 1) * (p % 3 == 0)) % 5] for g in groups]
+                   for p in range(40000)]
+        sequences = [(f's{i}', ''.join(c[i] for c in columns)) for i in range(9)]
+        start = time.monotonic()
+        result = self.engine(sequences, '-v')
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+        self.assertLess(time.monotonic() - start, 30)
 
     def test_tmpdir_takes_precedence_over_conf(self):
         # Automatic axis selection runs the Wilcoxon step, which creates its workspace in TMPDIR.

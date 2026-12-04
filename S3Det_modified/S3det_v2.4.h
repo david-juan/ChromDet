@@ -575,8 +575,11 @@ void disjunctive_coding(
 	}
 
 	//Constructing the disjunctive matrix A
-	Matrix A_aux(number_of_sequences,1);
-	A_aux=0;
+	// Rows holding a 1 in each kept indicator column, flattened; A_aux is allocated once at the end.
+	// Appending columns one at a time (A_aux=A_aux|C) copied the whole matrix for every column,
+	// a cost quadratic in the alignment length.
+	vector<int> column_rows;
+	vector<size_t> column_start;
 	total_sum=0;	
 	int position_aminoacid_vector_MARKER=-1;
 	int columns_asigned =0;
@@ -589,14 +592,13 @@ void disjunctive_coding(
 //		for (int k=0; k<11; k++){			
                 for (int k=0; k<40; k++){
 			position_aminoacid_vector_MARKER += 1;
-			Matrix C(number_of_sequences,1);//new column to add to A if has at least one non-null element
-			C=0;
+			size_t first_row = column_rows.size();	// the column's rows are appended from here
 			int number_of_ones=0;
 			
 			for (int i=0;i<(number_of_sequences);i++ ){	
 			
 				if (letter_matrix[i][j]== aminoacid[k]){ //codifying for each aminoacid type k
-					C[i][0]=1;
+					column_rows.push_back(i);
 					sum_of_elements_by_row_vector_aux[i]+=1;
 					number_of_ones +=1;
 					
@@ -604,12 +606,7 @@ void disjunctive_coding(
 			}
 			if (number_of_ones!=0){
 				columns_asigned +=1;
-				if (columns_asigned > 1){
-					 //because the first time you need to overwrite the first default null column (honestly this statement is a shoddy piece of work)
-					A_aux=A_aux|C;
-				} else {	
-					A_aux << C;
-				}
+				column_start.push_back(first_row);
 				//constructing the vector with aminoacid positions which has at least one non-null element
 				cleaned_position_aminoacid_vector.push_back(position_aminoacid_vector.at(position_aminoacid_vector_MARKER));
 				sum_of_elements_by_column_vector.push_back(number_of_ones);
@@ -628,6 +625,13 @@ void disjunctive_coding(
 	delete [] letter_matrix;
 	
 // 	NOTICE:
+	// Same matrix as before: kept columns in alignment order; one null column if none was kept.
+	Matrix A_aux(number_of_sequences, columns_asigned > 0 ? columns_asigned : 1);
+	A_aux=0;
+	column_start.push_back(column_rows.size());
+	for (int c=0; c<columns_asigned; c++){
+		for (size_t r=column_start[c]; r<column_start[c+1]; r++){A_aux[column_rows[r]][c]=1;}
+	}
 	position_aminoacid_vector=cleaned_position_aminoacid_vector;
 	A=A_aux;
 	ofstream fs2("disjunctive.txt"); //Create output file with the chosen name
