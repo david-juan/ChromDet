@@ -350,10 +350,16 @@ no error in the exercised cases; it does not establish that no other error exist
 
 Remaining limits: only the engine's own source is instrumented; the bundled Newmat,
 Cluster and Boost.Regex libraries and the subset routines are not. Leak detection was
-off. Sanitizer runs used Apple clang on macOS only, and Linux was not tested. Not
-changed here: when gap states (`#`) precede selected residues, the per-position ranks
-are read from the full ranking (`elements_array[k]`) rather than from the selection;
-ChromDet inputs contain no gap state, but gapped protein alignments may.
+off. Sanitizer runs used Apple clang on macOS only, and Linux was not tested.
+
+Not changed here: the loop that records each position's best rank and coverage reads
+the full residue ranking (`elements_array[k]`) rather than the selected residues, so the
+two could differ if a gap element were ranked before a selected residue. Subsequent
+investigation found that this indexing defect is dormant in the current ChromDet engine
+because gap elements do not enter its indicator matrix or residue rankings. It was
+reproduced in a modified control that includes gap elements. The statistical treatment
+of incomplete indicator rows remains unevaluated. This replaces the earlier statement
+that gapped protein alignments may trigger the defect, which was too broad.
 
 ## Greenacre 1/Q option (branch `methods-greenacre-1q`, December 4, 2026)
 
