@@ -38,6 +38,32 @@ using namespace RBD_LIBRARIES;
 #endif
 
 #include "S3det_v2.4.h"//Declaration & definition of structures and functions
+#include <climits>
+#include <cstdlib>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+// Directory of this executable, following symbolic links, so that conf.h and S3det_Wilcoxon_test.R
+// are found whatever the working directory.
+static string executable_directory(const char *argv0) {
+	char path[PATH_MAX];
+	string found;
+#ifdef __APPLE__
+	uint32_t size = sizeof(path);
+	if (_NSGetExecutablePath(path, &size) == 0) found = path;
+#else
+	ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
+	if (length > 0) { path[length] = '\0'; found = path; }
+#endif
+	if (found.empty() && argv0 != NULL && strchr(argv0, '/') != NULL) found = argv0;
+	if (found.empty()) return ".";
+	char resolved[PATH_MAX];
+	if (realpath(found.c_str(), resolved) != NULL) found = resolved;
+	size_t slash = found.rfind('/');
+	if (slash == string::npos) return ".";
+	return slash == 0 ? string("/") : found.substr(0, slash);
+}
 
 // An analysis that cannot proceed is reported on stdout and in the output file; the caller returns 1.
 static int abort_analysis(ofstream &fs, const string &message) {
@@ -372,9 +398,10 @@ if (fs.fail()){
 	return 1;
 }
 //***********************************************************************************************************************
- string conf_file_string2="conf.h";
- char * conf_file = new char [200];
- strcpy (conf_file,conf_file_string2.c_str());
+ // conf.h is read from the executable's directory, not from the working directory.
+ string engine_directory=executable_directory(argv[0]);
+ string conf_file_string2=engine_directory+"/conf.h";
+ char * conf_file = strdup(conf_file_string2.c_str());
 
 
  string tmp_directory;
@@ -403,6 +430,8 @@ if(Conf_error_couldnt_open==1){
 // TMPDIR, as set by the user or a batch scheduler, takes precedence over the conf.h default.
 const char *environment_tmp = getenv("TMPDIR");
 if(environment_tmp != NULL && *environment_tmp){tmp_directory = environment_tmp;}
+// A relative exec_directory (the default "./") refers to the executable's directory.
+if(!exec_directory.empty() && exec_directory[0]!='/'){exec_directory=engine_directory+"/"+exec_directory;}
 if(error_loading_conf_file==1){
 	string conf_file_string=conf_file;
 	cout << "\t" << "\tError loading file " <<  conf_file_string << endl << "\t\tRequired arguments are not in a proper format" << endl;
@@ -536,7 +565,8 @@ disjunctive_coding(
 	sum_of_elements_by_row_vector,
 	total_sum,
 	Conserved_positions,
-	conservation_threshold
+	conservation_threshold,
+	string(out_file)+".disjunctive.txt"
 );
 cout << "\t" << "Disjunctive coding finished" << "\n";
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

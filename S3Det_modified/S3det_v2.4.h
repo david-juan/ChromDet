@@ -553,7 +553,8 @@ void disjunctive_coding(
 	vector<double> & sum_of_elements_by_row_vector,
 	double & total_sum,
 	vector<int> & Conserved_positions,
-	int conservation_threshold
+	int conservation_threshold,
+	const string & dump_path	// per-run debug dump of the indicator matrix
 )
 
 {
@@ -634,13 +635,12 @@ void disjunctive_coding(
 	}
 	position_aminoacid_vector=cleaned_position_aminoacid_vector;
 	A=A_aux;
-	ofstream fs2("disjunctive.txt"); //Create output file with the chosen name
+	// Written next to this run's output: a fixed name in the working directory was shared by
+	// concurrent runs and failed in read-only installations. Nothing in ChromDet reads it.
+	ofstream fs2(dump_path.c_str());
 	if (fs2.fail()){
-        string out_file_string="disjunctive.txt";
-        cout << "\t" << "\tError opening file " <<  out_file_string << endl << "\t\tFile not found or couldn't be opened" << endl;
-        cout << "\t" << "\tExecution aborted" << endl;
-        fs2.close();
-}
+		cout << "\t" << "\tWarning: could not write " << dump_path << "; the indicator-matrix dump is skipped" << endl;
+	}
 	for (int j=0;j<A.Ncols(); j++){
 
 		fs2 << "\t" << cleaned_position_aminoacid_vector[j];

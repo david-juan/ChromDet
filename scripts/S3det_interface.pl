@@ -148,10 +148,8 @@ $out_CDRs=$out_pre."_CDRs.tsv";
 
 my $engine_call = "$s3det_path/S3det_v2.4.exe -i $run_dir/$fasta_file -o $run_dir/$s3det_file ".join(" ", @s3det_options);
 if($verbose){print STDERR "RUNNING - Step 1: Running $engine_call\n";}
-my $original_dir = getcwd();
-chdir $s3det_path or die "Cannot enter S3det directory: $!\n";
-my $status = system('./S3det_v2.4.exe', '-i', "$run_dir/$fasta_file", '-o', "$run_dir/$s3det_file", @s3det_options);
-chdir $original_dir or die "Cannot restore working directory: $!\n";
+# The engine finds conf.h and its R script beside its executable; no change of directory is needed.
+my $status = system("$s3det_path/S3det_v2.4.exe", '-i', "$run_dir/$fasta_file", '-o', "$run_dir/$s3det_file", @s3det_options);
 die "S3det execution \"$engine_call\" failed\n" unless $status == 0;
 
 if($verbose){print STDERR "RUNNING - Step 2: Extracting S3det results\n";}

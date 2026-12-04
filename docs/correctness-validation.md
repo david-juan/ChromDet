@@ -230,3 +230,41 @@ Open items:
 - The engine must run from the directory holding `conf.h` and
   `S3det_Wilcoxon_test.R`.
 - The build has not been verified on Linux.
+
+## Engine location, per-run debug dump and Linux build (December 4, 2026)
+
+This resolves two open items of the previous section, the shared `disjunctive.txt`
+and the working-directory dependency, and tests the build on Debian 12 (arm64 and
+emulated x86-64).
+
+- The engine locates its executable (`_NSGetExecutablePath` on macOS,
+  `/proc/self/exe` on Linux, otherwise `argv[0]`), resolves symbolic links and
+  reads `conf.h` from that directory. A relative `exec_directory`, including the
+  default `./`, refers to the same directory. A dynamically allocated path replaces
+  the fixed 200-byte buffer for the configuration path. `S3det_interface.pl` no
+  longer changes directory before running the engine.
+- The indicator-matrix dump is written as `<output>.disjunctive.txt` beside the
+  S3det output instead of `disjunctive.txt` in the working directory. If it cannot
+  be written, the engine warns and continues; the previous message claimed that the
+  run was aborted although it continued.
+
+Tests: the engine runs from an unrelated working directory, directly and through a
+symbolic link, using a read-only installed copy that remains unchanged; four
+concurrent engine runs sharing a working directory write separate, identical dumps.
+Both tests fail with the previous engine. Concurrency is thus established only for
+engine runs with distinct output paths; concurrent complete analyses remain
+unverified. Test stubs that stand in for the engine now locate their files beside
+themselves, as the engine does.
+
+| Platform | Toolchain | `make -j8` | Rerun | `make check` |
+| --- | --- | --- | --- | --- |
+| macOS 26.6.2, arm64 (working tree) | Apple clang 21.0.0 | built | — | 30 passed |
+| Debian 12, arm64 (container, unprivileged user) | GCC 12.2.0 | 17 s | nothing to do | 30 passed |
+| Debian 12, x86-64 (emulated container, unprivileged user) | GCC 12.2.0 | 32 s | nothing to do | 30 passed |
+
+The Linux containers used distribution packages: bedtools 2.30.0, R 4.2.2, Python
+3.11.2 and Perl 5.36.0, with `TMPDIR` unset, so the `conf.h` default `/tmp/` was used.
+
+Remaining limits: concurrent complete analyses, including preprocessing, remain
+unverified; the dump adds about 22 MB per full run beside the outputs; Linux testing
+covers only Debian 12 (arm64 and emulated x86-64) with distribution packages.

@@ -95,7 +95,7 @@ class PreprocessingTests(ScratchTest):
         engine.mkdir()
         sentinel = engine / 'called'
         exe = engine / 'S3det_v2.4.exe'
-        exe.write_text('#!/usr/bin/perl\nopen my $f, ">", "called"; print $f "yes"; exit 9;\n')
+        exe.write_text('#!/usr/bin/perl\nuse FindBin;\nopen my $f, ">", "$FindBin::Bin/called"; print $f "yes"; exit 9;\n')
         exe.chmod(0o755)
         result = self.prepare([('chr1', 0, 200, 'AABB'), ('chrX', 0, 200, 'ABAB')],
                               master=True, extra=('-s', engine))
@@ -156,7 +156,7 @@ class FailureAndParserTests(ScratchTest):
         (self.directory / 'report.txt').write_text(report)
         self.executable('S3det_v2.4.exe', f'''#!/usr/bin/perl
 my %a = @ARGV; open my $f, '>', $a{{'-o'}} or die $!;
-open my $r, '<', 'report.txt' or die $!; print {{$f}} <$r>; exit {exit_status};
+use FindBin; open my $r, '<', "$FindBin::Bin/report.txt" or die $!; print {{$f}} <$r>; exit {exit_status};
 ''')
         (self.directory / 'input.fa').write_text('>s1\nK\n>s2\nV\n')
         (self.directory / 'input.tab').write_text(index)
@@ -493,6 +493,50 @@ class EngineIntegrationTests(ScratchTest):
         result = self.engine(sequences, '-v')
         self.assertEqual(result.returncode, 0, result.stdout[-2000:])
         self.assertLess(time.monotonic() - start, 30)
+
+    def write_unequal_groups(self, path):
+        path.write_text(''.join(f'>{name}\n{seq}\n' for name, seq in self.unequal_groups()))
+        return path
+
+    def test_engine_runs_from_any_directory_and_read_only_install(self):
+        # conf.h and the R script are found beside the executable, also through a symbolic link;
+        # the indicator dump goes next to the output, so the installation can be read-only.
+        source = Path(os.environ['CHROMDET_ENGINE'])
+        install = self.directory / 'install'
+        install.mkdir()
+        for name in ('S3det_v2.4.exe', 'conf.h', 'S3det_Wilcoxon_test.R'):
+            shutil.copy2(source / name, install / name)
+        links = self.directory / 'bin'
+        links.mkdir()
+        (links / 'S3det_v2.4.exe').symlink_to(install / 'S3det_v2.4.exe')
+        work = self.directory / 'work'
+        work.mkdir()
+        fasta = self.write_unequal_groups(work / 'probe.fa')
+        install.chmod(0o555)
+        self.addCleanup(install.chmod, 0o755)
+        for executable in (install / 'S3det_v2.4.exe', links / 'S3det_v2.4.exe'):
+            with self.subTest(executable.parent.name):
+                out = work / f'{executable.parent.name}.s3'
+                result = run(executable, '-i', fasta, '-o', out, '-v', cwd=work)   # automatic axes: runs R
+                self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+                self.assertGreater(Path(f'{out}.disjunctive.txt').stat().st_size, 0)
+        self.assertEqual(sorted(p.name for p in install.iterdir()),
+                         ['S3det_Wilcoxon_test.R', 'S3det_v2.4.exe', 'conf.h'])
+        self.assertFalse((work / 'disjunctive.txt').exists())
+
+    def test_concurrent_engine_runs_keep_separate_dumps(self):
+        # Runs sharing a working directory used to write the same disjunctive.txt.
+        fasta = self.write_unequal_groups(self.directory / 'probe.fa')
+        engine = Path(os.environ['CHROMDET_ENGINE']) / 'S3det_v2.4.exe'
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda k: run(engine, '-i', fasta, '-o', self.directory / f'run{k}.s3',
+                                                  '-v', cwd=self.directory), range(4)))
+        for result in results:
+            self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+        dumps = [(self.directory / f'run{k}.s3.disjunctive.txt').read_bytes() for k in range(4)]
+        self.assertGreater(len(dumps[0]), 0)
+        self.assertTrue(all(dump == dumps[0] for dump in dumps))
+        self.assertFalse((self.directory / 'disjunctive.txt').exists())
 
     def test_tmpdir_takes_precedence_over_conf(self):
         # Automatic axis selection runs the Wilcoxon step, which creates its workspace in TMPDIR.
