@@ -156,3 +156,14 @@ message, even though `conf.h` names a writable default; a writable `TMPDIR` is u
 and left without workspace files. Unit-level tests check the message for each
 failed operation. Twenty-seven regression tests passed with the stock `conf.h`
 (`/tmp/`) in a sandbox where only `TMPDIR` was writable.
+
+## Portable build (December 4, 2026)
+
+`make` compiles the bundled Newmat, Cluster and Boost.Regex sources into `build/`.
+It no longer bootstraps Boost, builds the Perl Cluster module or links GCC-specific
+static runtime libraries. From a clean copy of the tracked files on macOS (Apple
+clang 21, arm64), `make -j8` took 24–26 s in two trials; a second `make` did
+nothing; `make check` passed all tests; `make clean` and `make distclean` worked.
+
+The build remains unverified on Linux: the Docker daemon was not accessible from
+the review sandbox.

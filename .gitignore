@@ -7,3 +7,4 @@
 /S3Det_modified/*.exe
 /S3Det_modified/Subset_library/*.o
 /tests/__pycache__/
+/S3Det_modified/build/

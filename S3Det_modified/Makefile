@@ -1,46 +1,87 @@
+# Builds S3det and MCdet from the bundled sources of Newmat 10D, Cluster 1.49 and
+# Boost.Regex 1.64. Every dependency is compiled directly into build/: no Boost
+# bootstrap, no Perl module build and no system libraries beyond a C/C++ compiler.
+# `make` can be rerun; override CXX, CC or OPTFLAGS on the command line if needed.
 
+OPTFLAGS ?= -O2
+CXXFLAGS_ALL = -std=c++11 $(OPTFLAGS)
+CFLAGS_ALL = $(OPTFLAGS)
+# The bundled third-party code predates current compilers; its warnings are silenced.
+DEPWARN = -w
+INCLUDE = -I./Newmat10D -I./Subset_library -I./boost_1_64_0
 
-CC = g++
+NEWMAT = newmat1 newmat2 newmat3 newmat4 newmat5 newmat6 newmat7 newmat8 newmatex \
+         bandmat submat myexcept cholesky evalue fft hholder jacobi newfft sort svd \
+         newmatrm newmat9
+BOOST_REGEX = c_regex_traits cpp_regex_traits cregex fileiter icu instances posix_api \
+              regex regex_debug regex_raw_buffer regex_traits_defaults static_mutex \
+              usinstances w32_regex_traits wc_regex_traits wide_posix_api winstances
 
-LIBRARY =Newmat10D/libnewmat.a cluster-1.49/src/libcluster.a -L./boost/lib
-LIBRARY_STATIC=Newmat10D/libnewmat.a cluster-1.49/src/libcluster.a boost/lib/libboost_regex.a -static-libstdc++ -static-libgcc
-INCLUDE =-I./Newmat10D -I./Subset_library/ -I./boost/include
+NEWMAT_OBJ = $(NEWMAT:%=build/newmat/%.o)
+BOOST_OBJ = $(BOOST_REGEX:%=build/boost/%.o)
+CLUSTER_OBJ = build/cluster.o
+SUBSET_OBJ = build/subset.o
+
+# Stamps record that a tracked archive has been extracted; they are rebuilt if it changes.
+NEWMAT_STAMP = build/.newmat-extracted
+CLUSTER_STAMP = build/.cluster-extracted
+BOOST_STAMP = build/.boost-extracted
+
+.PHONY: default all clean distclean check
 
 default: all
+all: S3det_v2.4.exe MCdet_v2.1.exe
 
-all:
-	tar -zxvf Newmat10D.tar.gz
-	cd Newmat10D && tar -zxvf newmat10D.tar.gz
-	cp Newmat10D/nm_gnu.mak Newmat10D/Makefile
-	make -C Newmat10D
+$(NEWMAT_STAMP): Newmat10D.tar.gz
+	mkdir -p build
+	tar -xzf Newmat10D.tar.gz
+	touch $@
 
-	tar -zxvf cluster-1.49.tar.gz
-	cd ./cluster-1.49 && perl Makefile.PL
-	make -C cluster-1.49
-	
-	tar -jxvf boost_1_64_0a.tar.bz2
-	tar -jxvf boost_1_64_0b.tar.bz2
-	tar -jxvf boost_1_64_0c.tar.bz2
-	tar -jxvf boost_1_64_0d.tar.bz2
+$(CLUSTER_STAMP): cluster-1.49.tar.gz
+	mkdir -p build
+	tar -xzf cluster-1.49.tar.gz
+	touch $@
 
-	cd boost_1_64_0 && ./bootstrap.sh --prefix=../boost --with-libraries=regex
-	cd boost_1_64_0 && ./bjam install
-	cd boost_1_64_0/libs/regex/build && make -fgcc.mak
-	cd boost_1_64_0/libs/regex/build/gcc && ln -s libboost_regex-gcc-1_64.a libboost_regex.a
+$(BOOST_STAMP): boost_1_64_0a.tar.bz2 boost_1_64_0b.tar.bz2 boost_1_64_0c.tar.bz2 boost_1_64_0d.tar.bz2
+	mkdir -p build
+	for part in $^; do tar -xjf $$part || exit 1; done
+	touch $@
 
-	$(CC) -c -g Subset_library/subset.C -o Subset_library/subset.o
+build/newmat/%.o: $(NEWMAT_STAMP)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS_ALL) $(DEPWARN) -I./Newmat10D -c Newmat10D/$*.cpp -o $@
 
-	$(CC) -c S3det_v2.4.cpp $(INCLUDE)
-	$(CC) -o S3det_v2.4.exe S3det_v2.4.o ./Subset_library/subset.o -lm $(LIBRARY_STATIC) 
+build/boost/%.o: $(BOOST_STAMP)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS_ALL) $(DEPWARN) -I./boost_1_64_0 -c boost_1_64_0/libs/regex/src/$*.cpp -o $@
 
-	$(CC) -c MCdet_scores_v2.1.cpp $(INCLUDE)
-	$(CC) -o MCdet_v2.1.exe MCdet_scores_v2.1.o -lm $(LIBRARY_STATIC)
+$(CLUSTER_OBJ): $(CLUSTER_STAMP)
+	$(CC) $(CFLAGS_ALL) $(DEPWARN) -c cluster-1.49/src/cluster.c -o $@
 
+$(SUBSET_OBJ): Subset_library/subset.C Subset_library/subset.H
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS_ALL) $(DEPWARN) -c Subset_library/subset.C -o $@
 
+build/S3det_v2.4.o: S3det_v2.4.cpp S3det_v2.4.h $(NEWMAT_STAMP) $(CLUSTER_STAMP) $(BOOST_STAMP)
+	$(CXX) $(CXXFLAGS_ALL) $(INCLUDE) -c S3det_v2.4.cpp -o $@
+
+build/MCdet_scores_v2.1.o: MCdet_scores_v2.1.cpp $(NEWMAT_STAMP) $(BOOST_STAMP)
+	$(CXX) $(CXXFLAGS_ALL) $(DEPWARN) $(INCLUDE) -c MCdet_scores_v2.1.cpp -o $@
+
+S3det_v2.4.exe: build/S3det_v2.4.o $(SUBSET_OBJ) $(NEWMAT_OBJ) $(CLUSTER_OBJ) $(BOOST_OBJ)
+	$(CXX) -o $@ $^ -lm
+
+MCdet_v2.1.exe: build/MCdet_scores_v2.1.o $(NEWMAT_OBJ) $(BOOST_OBJ)
+	$(CXX) -o $@ $^ -lm
+
+# Runs the regression suite against the engine built here (needs Perl, bedtools and R).
+check: S3det_v2.4.exe
+	cd .. && CHROMDET_ENGINE="$(CURDIR)" python3 -m unittest discover -s tests -v
+
+# Removes build products; the extracted dependency sources are kept.
 clean:
-	make clean -C cluster-1.49
-	make clean -C boost_1_64_0
-	cd Newmat10D && rm *.o && rm libnewmat.a
-	rm Subset_library/subset.o
-	rm S3det_v2.4.exe
-	rm MCdet_v2.1.exe
+	rm -rf build S3det_v2.4.exe MCdet_v2.1.exe
+
+# Also removes the extracted dependency sources (they are rebuilt from the tracked archives).
+distclean: clean
+	rm -rf Newmat10D cluster-1.49 boost_1_64_0 boost

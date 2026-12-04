@@ -21,7 +21,14 @@ ChromDet has been tested on UNIX/Linux and MacOS systems.
 
 #### 3) Install S3det
 -  cd ChromDet/S3Det_modified/
--  make
+-  make (or make -j8 to compile in parallel)
+-  make check (optional: runs the regression tests; needs Python 3, Perl, bedtools and R)
+
+The build needs only a C/C++ compiler, make, tar and bzip2. It compiles the bundled
+Newmat, Cluster and Boost.Regex sources directly, takes about half a minute with
+`make -j8`, and can be rerun. `make clean` removes build products; `make distclean`
+also removes the dependency sources extracted from the bundled archives. The build
+has been verified on macOS (Apple clang 21, arm64) but not yet on Linux.
 
 S3det writes temporary files to `$TMPDIR`, or to `tmp_directory` in
 `S3Det_modified/conf.h` when `TMPDIR` is unset. It calls R as `R` from `PATH` unless
