@@ -24,6 +24,8 @@ emulated x86-64); see step 3 below.
 -  cd ChromDet/S3Det_modified/
 -  make (or make -j8 to compile in parallel)
 -  make check (optional: runs the regression tests; needs Python 3, Perl, bedtools and R)
+-  make check-asan (optional: runs the same tests against an AddressSanitizer build of the engine;
+   needs a compiler that supports `-fsanitize=address`)
 
 The build needs only a C/C++ compiler, make, tar and bzip2. It compiles the bundled
 Newmat, Cluster and Boost.Regex sources directly, takes about half a minute with

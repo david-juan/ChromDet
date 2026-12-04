@@ -498,6 +498,54 @@ class EngineIntegrationTests(ScratchTest):
         path.write_text(''.join(f'>{name}\n{seq}\n' for name, seq in self.unequal_groups()))
         return path
 
+    def test_cluster_coordinates_print_only_available_axes(self):
+        # Under -v the engine printed ten ClusCoord values whatever the number of axes, reading before the
+        # start of the cluster-coordinate matrix when fewer than ten exist: a heap-buffer-overflow under
+        # AddressSanitizer (`make check-asan`) and an occasional SIGBUS otherwise. Each line must now hold
+        # min(10, axes) values, and each must equal its cluster's mean sample coordinate divided by
+        # sqrt(lambda) on that axis; lambda = (Q-1)/Q * sqrt(mean squared sample coordinate) in this
+        # (legacy Greenacre) analysis. Cluster names list their groups (Cluster_1_3_ is the union of 1 and 3).
+        # -r 100 keeps residue selection off a separate, still unfixed out-of-bounds read (elements_array[j-1]
+        # with j = 0 when a cluster's selected residue count rounds down to 0), so that a sanitizer build
+        # checks this bound alone; -r affects only residue selection, not any coordinate.
+        def by_columns(columns):
+            return [(f's{i}', ''.join(c[i] for c in columns)) for i in range(len(columns[0]))]
+        rng = random.Random(3)
+        many = []
+        while len(many) < 120:                       # 14 samples in three groups, 13 axes
+            base = [rng.choice('KVD') for _ in range(3)]
+            column = ''.join(rng.choice('KVD') if rng.random() < 0.5 else base[i % 3] for i in range(14))
+            if len(set(column)) > 1:
+                many.append(column)
+        cases = {1: by_columns(['KKKVVV'] * 6 + ['KKKKKK'] * 6),   # two groups of identical samples
+                 4: by_columns(['KKKKVVVVVVVV', 'KKKKKKKKVVVV', 'KVKVKVKVKVKK', 'KKVVKKVVKVVV']),
+                 8: self.unequal_groups(),
+                 10: by_columns(many)}                 # more than ten axes: ten printed, as before
+        for printed_axes, sequences in cases.items():
+            with self.subTest(axes=printed_axes):
+                result = self.engine(sequences, '-v', '-x', '1', '-s', '0', '-r', '100')
+                self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-3000:])
+                self.assertNotIn('AddressSanitizer', result.stderr)
+                report = (self.directory / 'probe.s3').read_text().splitlines()
+                samples = {f[1]: [float(v) for v in f[2:]]
+                           for f in (l.split('\t') for l in report if l.startswith('SeqCoord:'))}
+                member = {l[4:].split('\t')[0]: int(l.split('\t')[1]) for l in report if l.startswith('CL: ')}
+                clusters = [l.split('\t') for l in report if l.startswith('ClusCoord:')]
+                N, Q = len(sequences), len(sequences[0][1])
+                self.assertEqual({len(v) for v in samples.values()}, {printed_axes})
+                self.assertTrue(clusters)
+                lam = [(Q - 1) / Q * (sum(v[a] ** 2 for v in samples.values()) / N) ** 0.5
+                       for a in range(printed_axes)]
+                for fields in clusters:
+                    values = [float(v) for v in fields[2:]]
+                    self.assertEqual(len(values), printed_axes, fields)
+                    groups = {int(g) for g in re.findall(r'\d+', fields[1])}
+                    inside = [samples[s] for s, g in member.items() if g in groups]
+                    for a in range(printed_axes):
+                        scale = max(abs(v[a]) for v in samples.values()) / lam[a] ** 0.5
+                        expected = sum(v[a] for v in inside) / len(inside) / lam[a] ** 0.5
+                        self.assertAlmostEqual(values[a], expected, delta=1e-4 * abs(expected) + 1e-5 * scale)
+
     def test_engine_runs_from_any_directory_and_read_only_install(self):
         # conf.h and the R script are found beside the executable, also through a symbolic link;
         # the indicator dump goes next to the output, so the installation can be read-only.

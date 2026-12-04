@@ -268,3 +268,42 @@ The Linux containers used distribution packages: bedtools 2.30.0, R 4.2.2, Pytho
 Remaining limits: concurrent complete analyses, including preprocessing, remain
 unverified; the dump adds about 22 MB per full run beside the outputs; Linux testing
 covers only Debian 12 (arm64 and emulated x86-64) with distribution packages.
+
+## Cluster-coordinate printing bounds (branch `fix-cluscoord-bounds`, December 4, 2026)
+
+With `-v`, the engine printed ten values on every `ClusCoord:` line, reading columns
+`Ncols-1` down to `Ncols-10` of the cluster-coordinate matrix whatever its number of
+axes. With fewer than ten axes this read before the start of the matrix
+(AddressSanitizer: heap-buffer-overflow read at `S3det_v2.4.cpp:1196`), so the lines
+carried out-of-range values after the valid ones, and the process occasionally died
+with SIGBUS (in 1 to 5 of 100 runs of a 12-sample input, measured with the engine of
+branch `methods-greenacre-1q`, which shares this loop). The wrapper always runs
+the engine with `-v`. The loop now prints min(10, axes) values, as the sample and
+residue coordinate loops already did. Coordinates, clustering and the statistical
+method are unchanged; the last row (the union of all groups) is still not printed.
+
+Evidence. A new test runs inputs with 1, 4, 8 and more than ten available axes and
+requires each `ClusCoord:` line to hold min(10, axes) values, each equal to its
+cluster's mean sample coordinate divided by sqrt(lambda) on that axis. It fails on
+the predecessor in a plain build (ten values where 1, 4 or 8 are valid) and in a
+sanitizer build (heap-buffer-overflow), and passes after the fix in both; 20
+consecutive sanitizer runs passed without retries. On the same inputs, the fixed
+lines equal the first 1, 4, 8 or 10 fields of the predecessor's lines as printed text,
+the 9, 6, 2 or 0 later fields are gone, and every other report line is identical.
+The regression suite passes: 31 tests. `make asan` builds a sanitizer engine in
+`build/asan/` (engine source instrumented, bundled dependencies not), and `make
+check-asan` runs the suite against it with leak detection off.
+
+Additional finding, not fixed here. The sanitizer also reports a pre-existing
+out-of-bounds read in residue selection (`S3det_v2.4.cpp:1411`, line 1407 before
+this change): when a cluster's selected residue count, floor(elements x the `-r`
+percentage), is 0, the tie-extension loop compares `elements_array[-1]` with the first
+element, so whether any residue is selected for that cluster depends on memory outside
+the array. At the default `-r 10` this happens for clusters with fewer than ten
+elements, as in small inputs. It makes `make check-asan` fail in one test
+(`test_variance_lines_are_per_axis`); a recover-mode sanitizer run over the whole suite
+found no other error site. The new test passes `-r 100` so that a sanitizer build
+checks the cluster-coordinate bound alone.
+
+Remaining limits: sanitizer runs used Apple clang on macOS only; Linux was not
+tested for this change; leak detection was off.

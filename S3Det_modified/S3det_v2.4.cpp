@@ -1190,12 +1190,16 @@ if(Analysis==3){Function_Coordinates_indirect=Function_matrix.t()*V_Reduced;}
 if(Verbose=="YES"){
 	fs << "Cluster_Coordinates: " << endl;
 	fs << "Axes\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\t10th" << endl;
+	// The last row (with two or more groups, their union) is not printed. At most ten axes are printed, largest
+	// first; the loop used to print ten whatever the number of axes and so read before the matrix with fewer.
+	int axes_to_print = min(10, Function_Coordinates_indirect.Ncols());
 	for (int i=0; i<Function_Coordinates_indirect.Nrows()-1;i++){
 		fs << "ClusCoord:" << "\t" << function_names_vector.at(i) << "\t";
-		for (int j=Function_Coordinates_indirect.Ncols()-1;j>Function_Coordinates_indirect.Ncols()-1-9; j--){
-			fs << Function_Coordinates_indirect[i][j] << "\t";
+		for (int axis = 0; axis < axes_to_print; ++axis) {
+			if (axis) fs << "\t";
+			fs << Function_Coordinates_indirect[i][Function_Coordinates_indirect.Ncols()-1-axis];
 		}
-		fs << Function_Coordinates_indirect[i][Function_Coordinates_indirect.Ncols()-1-9] << endl;
+		fs << endl;
 	}
 	fs << endl;
 }
