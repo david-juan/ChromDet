@@ -403,8 +403,8 @@ inertias and adjusted total, written from its source and working from the Burt
 matrix rather than from the engine's indicator matrix, was compared with the engine
 on the 160-column test alignment and eight synthetic alignments (4 to 30 samples,
 4 to 1,000 columns, 2 to 5 states). This is a comparison with an independent
-reimplementation, not a package-level equivalence test: the engine has not yet been
-run against `ca` itself, which is not installed here. Two alignments had more
+reimplementation, not a package-level equivalence test; the comparison with the
+package itself follows below. Two alignments had more
 samples than indicator columns, which takes the engine's other decomposition branch;
 in both, reference retention kept fewer axes than S3det's (1 instead of 4, 5
 instead of 10). The number of kept axes agreed in every case; the adjusted total
@@ -416,6 +416,16 @@ beyond round-off (largest excess 1.9 x 10^-14); 541 reached 100% within round-of
 so the engine's warning allows a relative tolerance of 10^-9. This is empirical
 evidence, not a proof that the shares cannot exceed 100%, and the warning stays.
 The NumPy reimplementation is not part of the test suite.
+
+Direct comparison against the unmodified `ca` 0.72 package has now been performed. All
+10 comparable cases agree within engine print precision: retained axes, adjusted
+inertias, the adjusted total and shares directly, and coordinates after accounting for
+the coordinate-scaling conventions (`mjca` scales sample coordinates by sqrt(lambda),
+S3det by sqrt(adjusted inertia); column coordinates follow the same convention in
+both). The single-retained-axis case remains unverified against the package because
+`mjca` fails on that input. Scripts, fixtures, tolerances, execution failures and
+results are preserved in `validation/ca-0.72/`; the integrated-engine comparison is
+recorded in `validation/ca-0.72/integrated-c599637/RESULTS.md`.
 
 Regression test: on the 160-column alignment and a 12-sample, 4-column alignment
 (lambda = 0.42, 0.26, 0.21 and 0.12, 1/Q = 0.25), each axis's lambda is recovered
@@ -441,6 +451,7 @@ The change leaves the other modes untouched: legacy- and published-mode sample a
 column coordinates and shares were identical to those of commit `6d2497d` on both test
 alignments and on the full example.
 
-Remaining limits: direct execution against `ca` is pending; agreement beyond print
-precision is shown only for the adjusted total; and Linux was not retested for
+Remaining limits: the single-retained-axis case is unverified against `ca` 0.72, whose
+`mjca` fails on it; agreement beyond print precision is shown only for the adjusted
+total; and Linux was not retested for
 either `-G` mode, so these results come from macOS (Apple clang, arm64) only.

@@ -158,9 +158,11 @@ small sets of regions it changes coordinates and reported shares substantially.
 `mjca(lambda = "adjusted")` in the R package `ca` while retaining S3det's coordinate
 scaling: it keeps only axes with inertia of at least 1/Q and reports each axis's
 share of Greenacre's adjusted total inertia, so the shares need not sum to 100%.
-It has been compared with an independent reimplementation of `mjca`'s computation,
-not yet run against `ca` itself. Legacy remains the default; whether another mode
-should replace it is an open methodological decision.
+Compared directly with the unmodified `ca` 0.72 package, it agrees within engine print
+precision in all 10 comparable cases: inertias directly, and coordinates after
+accounting for the coordinate-scaling conventions. The single-retained-axis case remains
+unverified because `mjca` fails on it (see `validation/ca-0.72/`). Legacy remains the
+default; whether another mode should replace it is an open methodological decision.
 
 See [validation notes](docs/correctness-validation.md) for the checked cases,
 build procedure, and remaining limitations.
