@@ -179,6 +179,9 @@ Download and install  R from http://www.r-project.org/
                                      versions (default)
                                      published: 1/Q is a real number, as published
                                      (Rausell et al. 2010, SI B.2)
+                                     reference: retention (inertia >= 1/Q) and shares
+                                     of the adjusted total inertia as in mjca (R
+                                     package ca); coordinates scaled as published
 
      -x   Fixed number of axes     Integer value representing a fixed number of axes
                                      upon which the analysis will be performed.

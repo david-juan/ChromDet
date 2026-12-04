@@ -121,7 +121,7 @@ Analysis=2;//Analysis type: 1.MCA 2.MCA-Greenacre 3.Non-centered-PCA (Notice: no
 int conservation_threshold=98;
 Functional_study='U';
 string Verbose="NO";
-string Greenacre_adjustment="legacy";// "legacy" (1/Q evaluated as 0) or "published" (real 1/Q)
+string Greenacre_adjustment="legacy";// "legacy" (1/Q evaluated as 0), "published" (real 1/Q) or "reference" (Greenacre)
 double npass_threshold=0.05;//Percentage stablishing the threshold for "ifound" in kmeans (ifound=how often the optimal clustering solution was found out of "npass" runs)
 int kmeans_repeats=5;
 Number_axes_option='I';
@@ -207,7 +207,10 @@ if(argc<=2){
 	cout << "     -G   Greenacre adjustment     legacy: 1/Q is evaluated as 0, as in earlier"      << endl;
 	cout << "                                     versions (default)"                             << endl;
 	cout << "                                     published: 1/Q is a real number, as published" << endl;
-	cout << "                                     (Rausell et al. 2010, SI B.2)"                  << endl<< endl;
+	cout << "                                     (Rausell et al. 2010, SI B.2)"                  << endl;
+	cout << "                                     reference: retention (inertia >= 1/Q) and shares" << endl;
+	cout << "                                     of the adjusted total inertia as in mjca (R"      << endl;
+	cout << "                                     package ca); coordinates scaled as published"     << endl<< endl;
 
 	cout << "     -x   Fixed number of axes     Integer value representing a fixed number of axes "  << endl;
 	cout << "                                     upon which the analysis will be performed."       << endl;
@@ -335,11 +338,11 @@ for(int i=0;i<argc;i++){
 	//	Analysis=atoi(argv[i+1]);
 	//}
 	else if(strcmp("-G",argv[i])==0){
-		if(i+1<argc && (strcmp("legacy",argv[i+1])==0 || strcmp("published",argv[i+1])==0)){
+		if(i+1<argc && (strcmp("legacy",argv[i+1])==0 || strcmp("published",argv[i+1])==0 || strcmp("reference",argv[i+1])==0)){
 			Greenacre_adjustment=argv[i+1];
 		}else{
 			cout << "\t" << (i+1<argc ? argv[i+1] : "(nothing)") << " is not a valid argument for option " << argv[i] << endl;
-			cout << "\t" << "Option "  << argv[i] << " requires legacy or published" << endl;
+			cout << "\t" << "Option "  << argv[i] << " requires legacy, published or reference" << endl;
 			cout << "\t" << "Program not executed" << endl;
 			return 1;
 		}
@@ -591,6 +594,9 @@ int number_of_columns=position_aminoacid_vector.size();
 Matrix Z(number_of_rows,number_of_columns);
 fs << "II: Final number of columns in the disjunctive matrix: " << number_of_columns << endl;
 DiagonalMatrix D_Reduced,D_adjusted;
+int greenacre_mode = Greenacre_adjustment=="reference" ? GREENACRE_REFERENCE
+                   : (Greenacre_adjustment=="published" ? GREENACRE_PUBLISHED : GREENACRE_LEGACY);
+double adjusted_total_inertia=0;//Set by the reference mode only
 Matrix V_Reduced;
 DiagonalMatrix Dc(number_of_columns);
 Matrix Column_Coordinates;
@@ -614,18 +620,37 @@ eigen_descomposition(
 	sum_of_elements_by_row_vector,
 	total_sum,
 	Analysis,
-	Greenacre_adjustment=="published"
+	greenacre_mode,
+	adjusted_total_inertia
 );
 cout << "\t" << "Eigen decomposition finished" << "\n";
 if(Analysis==2){
-	fs << "UI: Greenacre adjustment: " << (Greenacre_adjustment=="published" ? "published (1/Q as a real number)" : "legacy (1/Q evaluated as 0)") << endl;
+	const char *mode_description[] = {"legacy (1/Q evaluated as 0)", "published (1/Q as a real number)",
+		"reference (1/Q as a real number, axes with inertia >= 1/Q, shares of the adjusted total inertia)"};
+	fs << "UI: Greenacre adjustment: " << mode_description[greenacre_mode] << endl;
 	// Under the published formula, retained axes with inertia below 1/Q gain adjusted inertia as their
 	// inertia falls, reversing their order of importance; report them rather than hide them.
 	int below_inverse_Q=0;
 	for (int i=1; i<=D_Reduced.Ncols(); i++){ if(D_Reduced(i,i) < 1.0/(double)number_of_positions){below_inverse_Q++;} }
-	if(Greenacre_adjustment=="published" && below_inverse_Q>0){
+	if(greenacre_mode==GREENACRE_PUBLISHED && below_inverse_Q>0){
 		cout << "\t" << "Warning: " << below_inverse_Q << " retained axes have inertia below 1/Q; their adjusted inertia increases as their inertia decreases" << endl;
 		fs << "UI: Warning: " << below_inverse_Q << " retained axes have inertia below 1/Q" << endl;
+	}
+	if(greenacre_mode==GREENACRE_REFERENCE){
+		if(!std::isfinite(adjusted_total_inertia) || adjusted_total_inertia<=0){
+			return abort_analysis(fs, "The adjusted total inertia is not positive, so reference-mode shares cannot be computed.");
+		}
+		std::streamsize precision=fs.precision(10);// restored below so later report values keep their format
+		fs << "UI: Adjusted total inertia: " << adjusted_total_inertia << endl;
+		fs.precision(precision);
+		// Shares of the adjusted total are expected to sum to at most 100% (they reach it exactly in some small
+		// cases, hence the round-off tolerance); report it if they do not.
+		double retained_adjusted_inertia=0;
+		for (int i=1; i<=D_adjusted.Ncols(); i++){ retained_adjusted_inertia+=D_adjusted(i,i); }
+		if(retained_adjusted_inertia>adjusted_total_inertia*(1+1e-9)){
+			cout << "\t" << "Warning: retained adjusted inertias exceed the adjusted total inertia" << endl;
+			fs << "UI: Warning: retained adjusted inertias exceed the adjusted total inertia" << endl;
+		}
 	}
 }
 // The requested axis budget cannot exceed the available sample coordinates.
@@ -696,6 +721,9 @@ if(Analysis==2){
 	for (int i=D_adjusted.Ncols();i>0; i--){
 		sum_eigenvalues+=D_adjusted(i,i);
 	}
+	// Legacy and published shares divide by the retained adjusted inertias (Benzecri, SI B.2);
+	// reference shares divide by Greenacre's adjusted total inertia, so they need not sum to 100%.
+	if(greenacre_mode==GREENACRE_REFERENCE){ sum_eigenvalues=adjusted_total_inertia; }
 	D_percentage=(1/sum_eigenvalues)*D_adjusted;
 	D_percentage_accumulated(D_percentage.Ncols(),D_percentage.Ncols())=D_percentage(D_percentage.Ncols(),D_percentage.Ncols());
 	for (int i=D_adjusted.Ncols()-1;i>0; i--){
@@ -906,7 +934,8 @@ if(Functional_study=='U'){
 	if(All_axes_in_column_distances_assessments=="YES")
 	{
 		cout << "\t" << "Number of axes selected: " << Number_of_axes << "(all)" <<endl;
-		cout << "\t" << "Percentage of initial variance considered informative: 100 %" << endl;
+		// The share of all axes is 100% only when shares are taken of the retained inertia (not in reference mode).
+		cout << "\t" << "Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 	}else
 	{
 		cout << "\t" << "Number of axes selected: " << Number_of_axes <<endl;
@@ -1334,7 +1363,8 @@ if(Functional_study=='S')
 	if(All_axes_in_column_distances_assessments=="YES")
 	{
 		cout << "\t" << "Number of axes selected: " << Number_of_axes << "(all)" <<endl;
-		cout << "\t" << "Percentage of initial variance considered informative: 100 %" << endl;
+		// The share of all axes is 100% only when shares are taken of the retained inertia (not in reference mode).
+		cout << "\t" << "Percentage of initial variance considered informative: " << (D_percentage_accumulated(D_percentage_accumulated.Ncols()+1-Number_of_axes,D_percentage_accumulated.Ncols()+1-Number_of_axes))*100 << " %" << endl;
 	}else
 	{
 		cout << "\t" << "Number of axes selected: " << Number_of_axes <<endl;

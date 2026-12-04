@@ -154,6 +154,13 @@ as a real number, as in the published S3det method; the default, `-G legacy`, ke
 the earlier computation, in which 1/Q evaluates to 0. Pass it with `-f "-G published"`
 or `-c "-G published"`. For genome-wide region sets the difference is negligible; for
 small sets of regions it changes coordinates and reported shares substantially.
+`-G reference` implements the retention and inertia-normalization conventions of
+`mjca(lambda = "adjusted")` in the R package `ca` while retaining S3det's coordinate
+scaling: it keeps only axes with inertia of at least 1/Q and reports each axis's
+share of Greenacre's adjusted total inertia, so the shares need not sum to 100%.
+It has been compared with an independent reimplementation of `mjca`'s computation,
+not yet run against `ca` itself. Legacy remains the default; whether another mode
+should replace it is an open methodological decision.
 
 See [validation notes](docs/correctness-validation.md) for the checked cases,
 build procedure, and remaining limitations.

@@ -377,3 +377,64 @@ The test fails with the previous engine. Thirty-one regression tests passed.
 On the full nine-sample example (368,595 regions), published-mode coordinates
 matched the same prediction to 8.4 x 10^-6 relative, and the selected axes, the
 partition and the set of 26,555 CDRs were identical to the legacy run.
+
+## Greenacre reference mode (branch `methods-greenacre-1q`, December 4, 2026)
+
+`-G reference` implements the retention and inertia-normalization conventions of
+`mjca(lambda = "adjusted")` in the R package `ca` (version 0.72, taken from its
+source code) while retaining S3det's coordinate scaling. It uses the real 1/Q, keeps
+axes with indicator inertia lambda >= 1/Q instead of S3det's lambda >= 1/Q^2, and
+divides each adjusted inertia by Greenacre's adjusted total inertia,
+(Q/(Q-1)) * (sum of lambda^2 - (J-Q)/Q^2), with the sum over all axes and J the
+number of indicator columns. Coordinates are still scaled by the adjusted inertia,
+as in the other modes; `mjca` derives its coordinates differently in this mode, so
+the reference mode does not reproduce `mjca` as a whole. Legacy remains the default.
+The `.s3` report states the mode and the adjusted total inertia, and warns if the
+kept adjusted inertias exceed that total.
+
+Independent check: a NumPy reimplementation of `mjca`'s retention, adjusted
+inertias and adjusted total, written from its source and working from the Burt
+matrix rather than from the engine's indicator matrix, was compared with the engine
+on the 160-column test alignment and eight synthetic alignments (4 to 30 samples,
+4 to 1,000 columns, 2 to 5 states). This is a comparison with an independent
+reimplementation, not a package-level equivalence test: the engine has not yet been
+run against `ca` itself, which is not installed here. Two alignments had more
+samples than indicator columns, which takes the engine's other decomposition branch;
+in both, reference retention kept fewer axes than S3det's (1 instead of 4, 5
+instead of 10). The number of kept axes agreed in every case; the adjusted total
+agreed to 2.5 x 10^-10 relative, and shares and coordinates to print precision
+(at most 5 x 10^-6 relative). Because the report prints six significant digits,
+the proposal's 10^-8 tolerance could be checked only for the adjusted total.
+Across 2,999 random alignments the shares of the kept axes never exceeded 100%
+beyond round-off (largest excess 1.9 x 10^-14); 541 reached 100% within round-off,
+so the engine's warning allows a relative tolerance of 10^-9. This is empirical
+evidence, not a proof that the shares cannot exceed 100%, and the warning stays.
+The NumPy reimplementation is not part of the test suite.
+
+Regression test: on the 160-column alignment and a 12-sample, 4-column alignment
+(lambda = 0.42, 0.26, 0.21 and 0.12, 1/Q = 0.25), each axis's lambda is recovered
+from the legacy coordinates, and the sum of lambda^2 is computed directly from the
+alignment, without an eigendecomposition. The test checks the reported total, the
+kept axes, the coordinates and the shares. Three deliberately broken engines were
+each rejected: S3det's retention rule, Benzecri's denominator, and the integer
+1/Q. With the integer 1/Q, the kept adjusted inertias exceeded Greenacre's total on
+both alignments; with S3det's retention rule, they exceeded it on the 12-sample
+alignment. A comment in the S3det source rejects Greenacre's total because shares
+"could be greater than 100%"; in these tests that happened only with one of those
+two inconsistencies, not in the reference mode. Thirty-two regression tests passed
+on macOS.
+
+On the full nine-sample example, reference mode kept all eight axes. The reported
+total, 0.2802446, agreed with a recomputation from the run's coordinates to
+4.5 x 10^-7 relative. The kept shares sum to 99.9991%, and each differs from the
+Benzecri share by less than 0.001 percentage points (PC1 53.2042% against 53.2047%
+in published mode). The selected axis, the Wilcoxon p-values, the partition and the
+26,555 CDRs were identical to the legacy and published runs.
+
+The change leaves the other modes untouched: legacy- and published-mode sample and
+column coordinates and shares were identical to those of commit `6d2497d` on both test
+alignments and on the full example.
+
+Remaining limits: direct execution against `ca` is pending; agreement beyond print
+precision is shown only for the adjusted total; and Linux was not retested for
+either `-G` mode, so these results come from macOS (Apple clang, arm64) only.
