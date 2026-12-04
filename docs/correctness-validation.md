@@ -354,3 +354,26 @@ off. Sanitizer runs used Apple clang on macOS only, and Linux was not tested. No
 changed here: when gap states (`#`) precede selected residues, the per-position ranks
 are read from the full ranking (`elements_array[k]`) rather than from the selection;
 ChromDet inputs contain no gap state, but gapped protein alignments may.
+
+## Greenacre 1/Q option (branch `methods-greenacre-1q`, December 4, 2026)
+
+The engine computed the 1/Q term of the Greenacre adjustment in integer arithmetic,
+so it evaluated to 0 for every alignment with more than one column. The published
+S3det method (Rausell et al. 2010, supporting information B.2) uses the real value.
+The new option `-G published` uses the real value; `-G legacy`, the default, keeps
+the earlier computation bit for bit. The retention rule and the denominator of the
+reported shares are unchanged in both modes, as the methods proposal keeps those
+decisions separate. Each `.s3` report now states the mode, and the published mode
+warns when a retained axis has inertia below 1/Q.
+
+Tests: the default and `-G legacy` give identical coordinates. Published-mode
+coordinates match a prediction made only from the legacy run: each axis's inertia
+is recovered from its mean squared coordinate, and each axis is rescaled by
+(lambda - 1/Q)/lambda. On the 160-column test alignment this rescales coordinates by
+0.99 to 0.60 and moves the first axis's share from 89.96% to 90.72%; the observed
+values agree with the prediction to print precision. An invalid value is rejected.
+The test fails with the previous engine. Thirty-one regression tests passed.
+
+On the full nine-sample example (368,595 regions), published-mode coordinates
+matched the same prediction to 8.4 x 10^-6 relative, and the selected axes, the
+partition and the set of 26,555 CDRs were identical to the legacy run.

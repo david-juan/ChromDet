@@ -175,6 +175,11 @@ Download and install  R from http://www.r-project.org/
                                      be selected
                                      Default value is 0.01
 
+     -G   Greenacre adjustment     legacy: 1/Q is evaluated as 0, as in earlier
+                                     versions (default)
+                                     published: 1/Q is a real number, as published
+                                     (Rausell et al. 2010, SI B.2)
+
      -x   Fixed number of axes     Integer value representing a fixed number of axes
                                      upon which the analysis will be performed.
                                      In such a case no selection of the number of

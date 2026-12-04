@@ -616,6 +616,38 @@ class EngineIntegrationTests(ScratchTest):
                 self.assertEqual(sdps, want_sdps)
                 self.assertIn('PR: ' + ('YES' if want_sdps else 'NO'), lines)
 
+    def test_greenacre_adjustment_modes(self):
+        # -G published evaluates 1/Q as a real number (Rausell et al. 2010, SI B.2); legacy, the default,
+        # keeps the original integer 1/Q = 0. Prediction from the legacy run alone: an axis's adjusted
+        # inertia is its mean squared coordinate, so lambda = (Q-1)/Q * sqrt(mean square), and published
+        # coordinates are legacy coordinates scaled by (lambda - 1/Q) / lambda.
+        sequences = self.unequal_groups()            # 160 columns, so 1/Q matters for weak axes
+        runs = {}
+        for mode, options in [('default', ()), ('legacy', ('-G', 'legacy')), ('published', ('-G', 'published'))]:
+            result = self.engine(sequences, '-v', '-x', '3', *options)
+            self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+            report = (self.directory / 'probe.s3').read_text()
+            self.assertIn('UI: Greenacre adjustment: ' + ('published' if mode == 'published' else 'legacy'), report)
+            runs[mode] = {line.split('\t')[1]: [float(v) for v in line.split('\t')[2:]]
+                          for line in report.splitlines() if line.startswith('SeqCoord:')}
+        self.assertEqual(runs['default'], runs['legacy'])
+        seqs = [seq for _, seq in sequences]
+        N, Q = len(seqs), len(seqs[0])
+        J = sum(len({s[p] for s in seqs}) for p in range(Q))
+        legacy = runs['legacy']
+        K = len(next(iter(legacy.values())))
+        lam = [(Q - 1) / Q * (sum(c[j] ** 2 for c in legacy.values()) / N) ** 0.5 for j in range(K)]
+        self.assertAlmostEqual(sum(lam), (J - Q) / Q, places=4)  # all axes recovered
+        for name, coords in legacy.items():
+            for j in range(K):
+                expected = coords[j] * (lam[j] - 1 / Q) / lam[j]
+                self.assertAlmostEqual(runs['published'][name][j], expected,
+                                       delta=1e-4 * abs(expected) + 1e-9)
+        self.assertLess((lam[-1] - 1 / Q) / lam[-1], 0.7)    # the weakest axis shrinks substantially
+        result = self.engine(sequences, '-G', 'bogus')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('requires legacy or published', result.stdout)
+
     def test_engine_runs_from_any_directory_and_read_only_install(self):
         # conf.h and the R script are found beside the executable, also through a symbolic link;
         # the indicator dump goes next to the output, so the installation can be read-only.

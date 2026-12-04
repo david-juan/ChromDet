@@ -676,7 +676,8 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 	vector<double> sum_of_elements_by_column_vector,
 	vector<double> sum_of_elements_by_row_vector,
 	double total_sum,
-	int Analysis //Analysis type: 1.MCA 2.MCA-Greenacre 3.Non-centered-PCA (Notice: non identical to FASS) 4.PCA 
+	int Analysis, //Analysis type: 1.MCA 2.MCA-Greenacre 3.Non-centered-PCA (Notice: non identical to FASS) 4.PCA 
+	bool exact_inverse_Q //Analysis 2 only: true evaluates 1/Q as a real number (published mode)
 )
 {
 	for (int i=0;i<(number_of_rows);i++ ){
@@ -807,8 +808,12 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 		DiagonalMatrix D_adjusted_sqrt(D_Reduced.Ncols());
 		
 		double total_inertia_burt=0;
+		// Legacy mode keeps the original integer expression 1/Q, which is 0 for Q > 1 and so reduces
+		// the adjustment to a rescaled squared inertia. The published mode (Rausell et al. 2010, SI B.2)
+		// uses the real value. Retention (sqrt(lambda) >= 1/Q above) is the same in both modes.
+		double inverse_Q = exact_inverse_Q ? 1.0/(double)number_of_positions : (double)(1/number_of_positions);
 		for (int i=1; i<=D_Reduced.Ncols(); i++){
-			D_adjusted(i,i)=pow(((double) number_of_positions/(double)(number_of_positions-1)),2)*pow((D_Reduced(i,i)-(1/number_of_positions)),2);
+			D_adjusted(i,i)=pow(((double) number_of_positions/(double)(number_of_positions-1)),2)*pow((D_Reduced(i,i)-inverse_Q),2);
 			//total_inertia_burt+=pow(D_Reduced(i,i),2);
 		}
 		//double new_total_inertia=(number_of_positions/(number_of_positions-1))*(total_inertia_burt-((number_of_columns-number_of_positions)/(pow(number_of_positions,2))));

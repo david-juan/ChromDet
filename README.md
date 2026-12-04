@@ -149,5 +149,11 @@ over axes 1 to *k* instead.
 A fixed number of axes can be supplied with `-f "-x N"` (`run_S3det_analysis.pl`)
 or `-c "-x N"` (`S3det_interface.pl`); choosing it is an analytical decision.
 
+The engine option `-G published` evaluates the 1/Q term of the Greenacre adjustment
+as a real number, as in the published S3det method; the default, `-G legacy`, keeps
+the earlier computation, in which 1/Q evaluates to 0. Pass it with `-f "-G published"`
+or `-c "-G published"`. For genome-wide region sets the difference is negligible; for
+small sets of regions it changes coordinates and reported shares substantially.
+
 See [validation notes](docs/correctness-validation.md) for the checked cases,
 build procedure, and remaining limitations.
