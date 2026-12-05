@@ -616,6 +616,94 @@ class EngineIntegrationTests(ScratchTest):
                 self.assertEqual(sdps, want_sdps)
                 self.assertIn('PR: ' + ('YES' if want_sdps else 'NO'), lines)
 
+    def test_greenacre_adjustment_modes(self):
+        # -G published evaluates 1/Q as a real number (Rausell et al. 2010, SI B.2); legacy, the default,
+        # keeps the original integer 1/Q = 0. Prediction from the legacy run alone: an axis's adjusted
+        # inertia is its mean squared coordinate, so lambda = (Q-1)/Q * sqrt(mean square), and published
+        # coordinates are legacy coordinates scaled by (lambda - 1/Q) / lambda.
+        sequences = self.unequal_groups()            # 160 columns, so 1/Q matters for weak axes
+        runs = {}
+        for mode, options in [('default', ()), ('legacy', ('-G', 'legacy')), ('published', ('-G', 'published'))]:
+            result = self.engine(sequences, '-v', '-x', '3', *options)
+            self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+            report = (self.directory / 'probe.s3').read_text()
+            self.assertIn('UI: Greenacre adjustment: ' + ('published' if mode == 'published' else 'legacy'), report)
+            runs[mode] = {line.split('\t')[1]: [float(v) for v in line.split('\t')[2:]]
+                          for line in report.splitlines() if line.startswith('SeqCoord:')}
+        self.assertEqual(runs['default'], runs['legacy'])
+        seqs = [seq for _, seq in sequences]
+        N, Q = len(seqs), len(seqs[0])
+        J = sum(len({s[p] for s in seqs}) for p in range(Q))
+        legacy = runs['legacy']
+        K = len(next(iter(legacy.values())))
+        lam = [(Q - 1) / Q * (sum(c[j] ** 2 for c in legacy.values()) / N) ** 0.5 for j in range(K)]
+        self.assertAlmostEqual(sum(lam), (J - Q) / Q, places=4)  # all axes recovered
+        for name, coords in legacy.items():
+            for j in range(K):
+                expected = coords[j] * (lam[j] - 1 / Q) / lam[j]
+                self.assertAlmostEqual(runs['published'][name][j], expected,
+                                       delta=1e-4 * abs(expected) + 1e-9)
+        self.assertLess((lam[-1] - 1 / Q) / lam[-1], 0.7)    # the weakest axis shrinks substantially
+        result = self.engine(sequences, '-G', 'bogus')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('requires legacy, published or reference', result.stdout)
+
+    def test_greenacre_reference_mode(self):
+        # -G reference implements the retention and inertia normalization of mjca (R package ca, lambda =
+        # "adjusted") while keeping S3det's coordinate scaling: axes with lambda >= 1/Q, shares of the adjusted
+        # total inertia (Q/(Q-1)) * (sum of lambda^2 - (J-Q)/Q^2) over all axes. Oracle: lambda is recovered from the legacy run's coordinates (as above), and the sum
+        # of lambda^2 comes directly from the alignment as ||X||^2 - 1, where X (samples x samples) has
+        # entries (1/Q) * sum over positions sharing a state of 1/(count of that state); its eigenvalues are
+        # 1 (trivial) and the lambdas.
+        small = ['KKKKVVVVVVVV', 'KKKKKKKKVVVV', 'KVKVKVKVKVKK', 'KKVVKKVVKVVV']  # lambda .42 .26 .21 .12, 1/Q = .25
+        cases = {'nine samples, 160 columns': self.unequal_groups(),
+                 'more samples than indicator columns': [(f's{i}', ''.join(c[i] for c in small)) for i in range(12)]}
+        for label, sequences in cases.items():
+            with self.subTest(label):
+                seqs = [seq for _, seq in sequences]
+                N, Q = len(seqs), len(seqs[0])
+                counts = [{} for _ in range(Q)]
+                for s in seqs:
+                    for p, state in enumerate(s):
+                        counts[p][state] = counts[p].get(state, 0) + 1
+                J = sum(len(c) for c in counts)
+                X = [[sum(1 / counts[p][a[p]] for p in range(Q) if a[p] == b[p]) / Q for b in seqs] for a in seqs]
+                sum_squares = sum(x * x for row in X for x in row) - 1
+                total = Q / (Q - 1) * (sum_squares - (J - Q) / Q ** 2)
+
+                result = self.engine(sequences, '-v', '-x', '1', '-s', '0', '-G', 'legacy')
+                self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+                legacy = {line.split('\t')[1]: [float(v) for v in line.split('\t')[2:]]
+                          for line in (self.directory / 'probe.s3').read_text().splitlines() if line.startswith('SeqCoord:')}
+                K = len(next(iter(legacy.values())))
+                lam = [(Q - 1) / Q * (sum(c[j] ** 2 for c in legacy.values()) / N) ** 0.5 for j in range(K)]
+                self.assertAlmostEqual(sum(l * l for l in lam), sum_squares, delta=1e-5 * sum_squares)  # all axes
+
+                kept = sum(l >= 1 / Q for l in lam)
+                selected = min(3, kept)
+                result = self.engine(sequences, '-v', '-x', str(selected), '-s', '0', '-G', 'reference')
+                self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+                report = (self.directory / 'probe.s3').read_text()
+                self.assertIn('UI: Greenacre adjustment: reference', report)
+                self.assertNotIn('Warning', report)
+                reported_total = float(re.search(r'UI: Adjusted total inertia: (\S+)', report).group(1))
+                self.assertAlmostEqual(reported_total, total, delta=1e-8 * total)
+                reference = {line.split('\t')[1]: [float(v) for v in line.split('\t')[2:]]
+                             for line in report.splitlines() if line.startswith('SeqCoord:')}
+                for name, coords in legacy.items():        # kept axes scaled as published; others dropped
+                    self.assertEqual(len(reference[name]), kept)
+                    for j in range(kept):
+                        expected = coords[j] * (lam[j] - 1 / Q) / lam[j]
+                        self.assertAlmostEqual(reference[name][j], expected, delta=1e-4 * abs(expected) + 1e-9)
+                shares = [100 * (Q / (Q - 1)) ** 2 * (l - 1 / Q) ** 2 / total for l in lam[:kept]]
+                self.assertLessEqual(sum(shares), 100)
+                for axis in range(1, selected + 1):
+                    printed = float(re.search(rf'UI: Percentage of variance explained by the axis {axis}  '
+                                              r'\(selected\): (\S+) %', report).group(1))
+                    self.assertAlmostEqual(printed, shares[axis - 1], delta=1e-4 * shares[axis - 1])
+                if label.startswith('more'):
+                    self.assertEqual((K, kept), (4, 2))   # published retention (lambda >= 1/Q^2) keeps all four
+
     def test_engine_runs_from_any_directory_and_read_only_install(self):
         # conf.h and the R script are found beside the executable, also through a symbolic link;
         # the indicator dump goes next to the output, so the installation can be read-only.

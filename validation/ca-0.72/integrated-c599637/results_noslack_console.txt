@@ -1,0 +1,77 @@
+                     case engine_exit_statuses  N    Q    J inputs_identical
+       01_fixture_N9_Q160                    0  9  160  320             TRUE
+          02_small_N12_Q4                    0 12    4    8             TRUE
+           03_ties_N9_Q15                    0  9   15   30             TRUE
+   04_synthetic_N4_Q12_S2                    0  4   12   24             TRUE
+   05_synthetic_N6_Q40_S3                    0  6   40  104             TRUE
+  06_synthetic_N9_Q300_S4                    0  9  300 1009             TRUE
+   07_synthetic_N9_Q25_S2                    0  9   25   50             TRUE
+  08_synthetic_N11_Q80_S5                    0 11   80  339             TRUE
+   10_synthetic_N25_Q6_S3                    0 25    6   18             TRUE
+ 11_synthetic_N8_Q1000_S2                    0  8 1000 2000             TRUE
+ axes_ca axes_engine tied_axes total_ratio share_ratio adj_ratio adj_rows_ratio
+       8           8         0      0.9574       0.950     0.950          0.281
+       2           2         0      0.4085       0.764     0.764          0.135
+       4           4         4      0.8572       0.139     0.139          0.681
+       3           3         0      0.0471       0.807     0.807          0.109
+       5           5         0      0.3647       0.914     0.914          0.339
+       8           8         0      0.9573       0.999     0.999          0.625
+       8           8         0      0.2721       0.937     0.937          0.601
+      10          10         0      0.4848       0.812     0.812          0.648
+       5           5         0      0.8758       0.917     0.917          0.318
+       7           7         0      0.1563       0.858     0.858          0.513
+ rows_ratio cols_ratio rows_sin_ratio cols_sin_ratio numerical_pass
+   9.72e-01   1.00e+00          0.714          0.646           TRUE
+   5.49e+06   1.68e+07          0.602          0.522          FALSE
+   9.81e-01   1.15e+08          0.155          0.408          FALSE
+   9.61e-01   9.79e-01          0.769          0.665           TRUE
+   9.88e-01   9.95e-01          0.711          0.656           TRUE
+   9.88e-01   1.00e+00          0.707          0.601           TRUE
+   9.98e-01   9.99e-01          0.647          0.657           TRUE
+   9.90e-01   1.00e+00          0.667          0.629           TRUE
+   9.94e-01   9.92e-01          0.517          0.686           TRUE
+   9.96e-01   9.99e-01          0.695          0.644           TRUE
+                     case shares_sum_ca convention_rows_relerr
+       01_fixture_N9_Q160          99.2               6.22e-15
+          02_small_N12_Q4          79.3               2.89e-15
+           03_ties_N9_Q15          88.0               2.44e-15
+   04_synthetic_N4_Q12_S2          88.3               2.66e-15
+   05_synthetic_N6_Q40_S3          96.1               4.55e-15
+  06_synthetic_N9_Q300_S4          99.3               2.22e-15
+   07_synthetic_N9_Q25_S2          79.3               3.33e-15
+  08_synthetic_N11_Q80_S5          97.6               1.55e-15
+   10_synthetic_N25_Q6_S3          77.2               7.77e-16
+ 11_synthetic_N8_Q1000_S2          99.5               6.11e-15
+ convention_cols_relerr rows_sin cols_sin rows_procrustes_tied_info
+               9.44e-15 1.71e-06 1.89e-06                        NA
+               1.13e-13 1.15e-06 1.86e-06                        NA
+               1.51e-14 2.80e-07 1.51e-06                    516609
+               3.77e-15 8.13e-07 8.69e-07                        NA
+               9.77e-15 1.76e-06 1.52e-06                        NA
+               6.44e-15 1.36e-06 9.77e-07                        NA
+               2.31e-14 1.52e-06 1.93e-06                        NA
+               5.11e-15 8.89e-07 1.49e-06                        NA
+               9.29e-14 1.06e-06 1.98e-06                        NA
+               1.44e-14 2.18e-06 1.46e-06                        NA
+ cols_procrustes_tied_info
+                        NA
+                        NA
+                   7.6e+07
+                        NA
+                        NA
+                        NA
+                        NA
+                        NA
+                        NA
+                        NA
+
+Compared cases: 10 of 11 
+Agreement within the declared bounds in every compared case: FALSE 
+Engine execution failures (non-zero exit statuses, retried runs included): 0 
+Not compared:
+                   case                     error
+ 09_synthetic_N30_Q4_S2 non-conformable arguments
+R: R version 4.2.1 (2022-06-23) | x86_64-apple-darwin17.0 
+BLAS: /Library/Frameworks/R.framework/Versions/4.2/Resources/lib/libRblas.0.dylib 
+LAPACK: /Library/Frameworks/R.framework/Versions/4.2/Resources/lib/libRlapack.dylib 
+ca: 0.72 from /private/tmp/claude-501/s/670309735245/scratchpad/ca_compare/rlib/ca 

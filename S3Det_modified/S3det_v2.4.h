@@ -659,6 +659,16 @@ void disjunctive_coding(
 	sum_of_elements_by_row_vector= sum_of_elements_by_row_vector_aux;
 }
 
+// Greenacre adjustment modes (Analysis 2), selected with -G.
+enum { GREENACRE_LEGACY=0, GREENACRE_PUBLISHED=1, GREENACRE_REFERENCE=2 };
+
+// An axis with indicator inertia lambda is kept if sqrt(lambda) >= 1/Q (S3det, Rausell et al. 2010, SI B.2),
+// or, in the reference mode, if lambda >= 1/Q (Greenacre; ca::mjca keeps sqrt(Burt inertia) >= 1/Q).
+static bool keeps_greenacre_axis(double lambda, int number_of_positions, int greenacre_mode){
+	double inverse_Q = 1.0/(double)number_of_positions;
+	return greenacre_mode==GREENACRE_REFERENCE ? lambda >= inverse_Q : sqrt(lambda) >= inverse_Q;
+}
+
 //Dependencies: 	-L /home/arausell/Newmat10B/ -lnewmat -lm -I /home/arausell/Newmat10B/
 void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices where the first eigen* correspond to the last column
 	Matrix & Z,
@@ -676,9 +686,13 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 	vector<double> sum_of_elements_by_column_vector,
 	vector<double> sum_of_elements_by_row_vector,
 	double total_sum,
-	int Analysis //Analysis type: 1.MCA 2.MCA-Greenacre 3.Non-centered-PCA (Notice: non identical to FASS) 4.PCA 
+	int Analysis, //Analysis type: 1.MCA 2.MCA-Greenacre 3.Non-centered-PCA (Notice: non identical to FASS) 4.PCA 
+	int greenacre_mode, //Analysis 2 only: GREENACRE_LEGACY, GREENACRE_PUBLISHED or GREENACRE_REFERENCE
+	double & adjusted_total_inertia //Analysis 2, reference mode only: Greenacre's adjusted total inertia
 )
 {
+	adjusted_total_inertia=0;
+	double sum_squared_inertias=0;//Sum of squared nontrivial inertias (Burt inertias) over all axes
 	for (int i=0;i<(number_of_rows);i++ ){
 		for (int j=0;j<number_of_columns;j++){
 			if(Analysis==1||Analysis==2){Z[i][j]=A[i][j]/(sqrt(sum_of_elements_by_row_vector[i])*sqrt(sum_of_elements_by_column_vector[j]));} //MCA
@@ -702,7 +716,9 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 		//NOTICE:Here FASS did: X << X/number_of_positions ; doing this is not possible anymore to perform an indirect assesment of V and D
 		EigenValues(X,D,V);
 		X.Release();
-		
+		// All axes except the trivial one (the largest eigenvalue, stored last); round-off below 0 counts as 0, as in ca::mjca.
+		for (int i=1; i<D.Nrows(); i++){ double l=max(D(i,i),0.0); sum_squared_inertias+=l*l; }
+
 		int number_of_non_null_eigen_values=0;
 		if(Analysis==1||Analysis==3||Analysis==4){
 			for (int i=D.Nrows();((i>0) and (D(i,i)>0.0000000001));i--){
@@ -710,7 +726,7 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 			}
 		}
 		if(Analysis==2){
-			for (int i=D.Nrows();((i>0) and (sqrt(D(i,i))>=(1/(double)number_of_positions)));i--){
+			for (int i=D.Nrows();((i>0) and keeps_greenacre_axis(D(i,i),number_of_positions,greenacre_mode));i--){
 				number_of_non_null_eigen_values+=1;
 			}
 		}
@@ -735,7 +751,8 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 		if(Analysis==3||Analysis==4){ Xt << Xt/number_of_rows;}//NOTICE
 		EigenValues(Xt,Dt,U);
 		Xt.Release();
-		
+		for (int i=1; i<Dt.Nrows(); i++){ double l=max(Dt(i,i),0.0); sum_squared_inertias+=l*l; }
+
 		int number_of_non_null_eigen_values_transp=0;
 		if(Analysis==1||Analysis==3||Analysis==4){
 			for (int i=Dt.Ncols();((i>0) and (Dt(i,i)>0.0000000001));i--){
@@ -743,7 +760,7 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 			}
 		}
 		if(Analysis==2){
-			for (int i=Dt.Ncols();((i>0) and (sqrt(Dt(i,i))>=(1/(double)number_of_positions)));i--){
+			for (int i=Dt.Ncols();((i>0) and keeps_greenacre_axis(Dt(i,i),number_of_positions,greenacre_mode));i--){
 				number_of_non_null_eigen_values_transp+=1;
 			}
 		}
@@ -807,9 +824,20 @@ void eigen_descomposition(//NOTICE: Newmat descomposition leads to matrices wher
 		DiagonalMatrix D_adjusted_sqrt(D_Reduced.Ncols());
 		
 		double total_inertia_burt=0;
+		// Legacy mode keeps the original integer expression 1/Q, which is 0 for Q > 1 and so reduces
+		// the adjustment to a rescaled squared inertia. The published mode (Rausell et al. 2010, SI B.2)
+		// and the reference mode use the real value; they differ in retention (above) and in the share
+		// denominator, the adjusted total inertia computed here for the reference mode.
+		double inverse_Q = greenacre_mode==GREENACRE_LEGACY ? (double)(1/number_of_positions) : 1.0/(double)number_of_positions;
 		for (int i=1; i<=D_Reduced.Ncols(); i++){
-			D_adjusted(i,i)=pow(((double) number_of_positions/(double)(number_of_positions-1)),2)*pow((D_Reduced(i,i)-(1/number_of_positions)),2);
+			D_adjusted(i,i)=pow(((double) number_of_positions/(double)(number_of_positions-1)),2)*pow((D_Reduced(i,i)-inverse_Q),2);
 			//total_inertia_burt+=pow(D_Reduced(i,i),2);
+		}
+		if(greenacre_mode==GREENACRE_REFERENCE){
+			// Greenacre's adjusted total inertia, as in ca::mjca: (Q/(Q-1)) * (sum of squared inertias - (J-Q)/Q^2),
+			// summed over all axes, retained or not; J is the number of indicator columns.
+			double Q=(double)number_of_positions, J=(double)number_of_columns;
+			adjusted_total_inertia=(Q/(Q-1))*(sum_squared_inertias-(J-Q)/(Q*Q));
 		}
 		//double new_total_inertia=(number_of_positions/(number_of_positions-1))*(total_inertia_burt-((number_of_columns-number_of_positions)/(pow(number_of_positions,2))));
 		//double new_total_inertia=(number_of_positions/(number_of_positions-1))*(total_inertia_burt-(((number_of_positions*21)-number_of_positions)/(pow(number_of_positions,2))));

@@ -1,0 +1,24 @@
+## diagnose_tied_criterion.R (case 03)
+colpcoord, first tied pair: criterion on rounded exact rotations: median 1.18, 95% 3.93, max 108.47; share > 1: 67%
+rowpcoord, first tied pair: criterion on rounded exact rotations: median 0.96, 95% 4.94, max 49.82; share > 1: 46%
+colpcoord Gram test: rounded exact rotations max 0.99 (fail 0%); axis scaled by 1e-4: min 87.7 (detected 100%); 1e-4 noise: min 161870.8 (detected 100%)
+rowpcoord Gram test: rounded exact rotations max 1.00 (fail 0%); axis scaled by 1e-4: min 98.6 (detected 100%); 1e-4 noise: min 79.4 (detected 100%)
+
+## diagnose_zero_entries.R (no-slack engine outputs, cases 02 and 03)
+02_small_N12_Q4 rows :
+ axes engine_rel   ca_rel excess_rel
+    2   2.79e-15 1.47e-15   3.13e-15
+02_small_N12_Q4 columns :
+ axes engine_rel   ca_rel excess_rel
+    2    1.7e-15 5.76e-16   1.33e-15
+03_ties_N9_Q15 rows : none beyond the printing bound
+03_ties_N9_Q15 columns :
+ axes engine_rel   ca_rel excess_rel
+  1,2   1.52e-16 1.47e-16   8.78e-17
+  3,4   1.70e-16 3.44e-16   3.54e-16
+
+## probe_mjca_one_axis.R (case 09)
+mjca(lambda = "adjusted"): error: non-conformable arguments 
+failing expression: col.sc %*% diag(evd.S.null$values[1:K0]) 
+indicator lambdas: 0.566078 0.249223 0.115908 0.0687903 | 1/Q = 0.25 | axes with lambda >= 1/Q: 1 
+dim(diag(0.3)): 0 0 
